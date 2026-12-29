@@ -1384,7 +1384,355 @@ const LEVEL_CITADEL = {
   ],
 };
 
-const LEVELS = [LEVEL_TRAINING, LEVEL_VAULT_WING, LEVEL_RELAY_COMPLEX, LEVEL_ACOUSTICS_LAB, LEVEL_CITADEL];
+// Stage 06: Blackout Core — Grand Finale combining every mechanic:
+// restricted non-regen retrievable decoys + caches, 3 noise strengths, timed dual-core switch pair,
+// Bell + Steam Valve + PA Speaker, 6 moving vertical & horizontal obstacles, and 7 radio-linked guards
+const LEVEL_BLACKOUT_CORE = {
+  id: 'stage-06',
+  title: 'STAGE 06  //  BLACKOUT CORE',
+  spawn: { tx: 2.0, ty: 15.5, angle: 0 },
+  vaultDecor: false,
+  noAutoRecharge: true,
+  retrievableDecoys: true,
+  initialCharges: 2,
+  maxDecoyCharges: 4,
+  radioRelayRadius: 195, // Guards radio nearby squadmates on high-priority alarms (bell/speaker/claxon)
+  exitZone: { x: 29, y: 8, w: 2, h: 2, label: 'EXIT' },
+  checkpoints: [
+    { minTileX: 1, tx: 2.0, ty: 15.5, label: 'West Staging' },
+    { minTileX: 9.0, tx: 9.8, ty: 8.5, label: 'Blackout Core' },
+    { minTileX: 21.0, tx: 21.5, ty: 8.5, label: 'Relay Breach' },
+  ],
+  floors: [
+    { x: 1, y: 1, w: 7, h: 16, type: 'carpet', zone: 'West Staging' },
+    { x: 8, y: 1, w: 12, h: 16, type: 'slate', zone: 'Blackout Core' },
+    { x: 20, y: 1, w: 7, h: 5, type: 'grate', zone: 'NE Amplifier Grate' },
+    { x: 20, y: 6, w: 7, h: 6, type: 'server', zone: 'Relay Breach' },
+    { x: 20, y: 12, w: 7, h: 5, type: 'grate', zone: 'SE Alarm Grate' },
+    { x: 27, y: 1, w: 4, h: 16, type: 'vault', zone: 'Blackout Exit' },
+  ],
+  walls: [
+    // Perimeter
+    { x: 0, y: 0, w: 32, h: 1 },
+    { x: 0, y: 17, w: 32, h: 1 },
+    { x: 0, y: 1, w: 1, h: 16 },
+    { x: 31, y: 1, w: 1, h: 16 },
+
+    // West low throw-over baffle
+    { x: 4, y: 7, w: 1, h: 4, low: true },
+
+    // Mid crossing anchor pier (flanked by vertical gates l6-b1 & l6-b2)
+    { x: 8, y: 8, w: 1, h: 2 },
+
+    // Center low throw-over courtyard island
+    { x: 14, y: 7, w: 2, h: 4, low: true },
+
+    // East Vault locked partition (Core Gate at y=8..9)
+    { x: 27, y: 1, w: 1, h: 7 },
+    { x: 27, y: 10, w: 1, h: 7 },
+  ],
+  doors: [
+    { x: 27, y: 8, w: 1, h: 2, orientation: 'v' },
+  ],
+  gates: [
+    {
+      id: 'gate-l6-core',
+      x: 27,
+      y: 8,
+      w: 1,
+      h: 2,
+      targetId: 'l6-sw-a',
+      label: 'Core Gate',
+    },
+  ],
+  // Cross-sector timed puzzle: activate Core A and Core B within 12s to open Core Gate!
+  targets: [
+    {
+      id: 'l6-sw-a',
+      tx: 12.0,
+      ty: 8.5,
+      radius: 26,
+      gateId: 'gate-l6-core',
+      pairGroup: 'core-pair',
+      timeLimit: 12.0,
+      label: 'Core A',
+    },
+    {
+      id: 'l6-sw-b',
+      tx: 22.5,
+      ty: 8.5,
+      radius: 26,
+      gateId: 'gate-l6-core',
+      pairGroup: 'core-pair',
+      timeLimit: 12.0,
+      label: 'Core B',
+    },
+  ],
+  // 6 synchronized moving environmental obstacles (vertical gates, horizontal bulkheads, opposing shutters)
+  blockers: [
+    {
+      id: 'l6-b1',
+      axis: 'v',
+      col: 8,
+      w: 1,
+      h: 3,
+      minTileY: 1.0,
+      maxTileY: 5.0,
+      freq: 1.2,
+      phase: 0,
+      label: 'West Gate N',
+      tier: 'standard',
+    },
+    {
+      id: 'l6-b2',
+      axis: 'v',
+      col: 8,
+      w: 1,
+      h: 3,
+      minTileY: 11.0,
+      maxTileY: 14.0,
+      freq: 1.3,
+      phase: Math.PI,
+      label: 'West Gate S',
+      tier: 'standard',
+    },
+    {
+      id: 'l6-b3',
+      axis: 'h',
+      row: 4,
+      w: 3,
+      h: 1,
+      minTileX: 11.0,
+      maxTileX: 17.0,
+      freq: 1.25,
+      phase: 0,
+      label: 'Core Sweep N',
+      tier: 'fast',
+    },
+    {
+      id: 'l6-b4',
+      axis: 'h',
+      row: 13,
+      w: 3,
+      h: 1,
+      minTileX: 11.0,
+      maxTileX: 17.0,
+      freq: 1.25,
+      phase: Math.PI,
+      label: 'Core Sweep S',
+      tier: 'fast',
+    },
+    {
+      id: 'l6-b5',
+      axis: 'v',
+      col: 20,
+      w: 1,
+      h: 3,
+      minTileY: 1.0,
+      maxTileY: 5.0,
+      freq: 1.55,
+      phase: 0,
+      label: 'Core Iris N',
+      tier: 'fast',
+    },
+    {
+      id: 'l6-b6',
+      axis: 'v',
+      col: 20,
+      w: 1,
+      h: 3,
+      minTileY: 9.0,
+      maxTileY: 13.0,
+      freq: 1.55,
+      phase: Math.PI,
+      label: 'Core Iris S',
+      tier: 'fast',
+    },
+  ],
+  // All 3 interactive distraction fixtures combined in one arena
+  distractionNodes: [
+    {
+      id: 'l6-bell',
+      type: 'bell',
+      label: 'Alarm Bell',
+      tx: 14.5,
+      ty: 2.0,
+      triggerRadius: 34,
+      noiseRadius: 320,
+      tier: 'high',
+      soundId: 'bell',
+      cooldown: 5.0,
+    },
+    {
+      id: 'l6-steam',
+      type: 'steam',
+      label: 'Steam Valve',
+      tx: 14.5,
+      ty: 15.0,
+      triggerRadius: 34,
+      noiseRadius: 245,
+      tier: 'medium',
+      soundId: 'steam',
+      cooldown: 5.0,
+    },
+    {
+      id: 'l6-speaker',
+      type: 'speaker',
+      label: 'PA Speaker',
+      tx: 24.0,
+      ty: 2.5,
+      triggerRadius: 34,
+      noiseRadius: 310,
+      tier: 'high',
+      soundId: 'speaker',
+      cooldown: 5.0,
+    },
+  ],
+  ammoPickups: [
+    { id: 'l6-pickup-1', tx: 11.5, ty: 1.8, amount: 1, label: 'Spare Decoy' },
+    { id: 'l6-pickup-2', tx: 24.5, ty: 15.5, amount: 1, label: 'Spare Decoy' },
+  ],
+  hidingSpots: [
+    { id: 'l6-w-lockers', type: 'locker', label: 'Staging Lockers', x: 1, y: 1, w: 1, h: 2 },
+    { id: 'l6-w-crates', type: 'crates', label: 'Staging Crates', x: 1, y: 7, w: 2, h: 1 },
+    { id: 'l6-w-shadow', type: 'shadow', label: 'Shadow Alcove', x: 1, y: 15, w: 2, h: 2 },
+    { id: 'l6-m-shadow-ne', type: 'shadow', label: 'Shadow Alcove', x: 16, y: 1, w: 2, h: 1 },
+    { id: 'l6-m-shadow-sw', type: 'shadow', label: 'Shadow Alcove', x: 11, y: 16, w: 2, h: 1 },
+    { id: 'l6-m-shadow-se', type: 'shadow', label: 'Shadow Alcove', x: 16, y: 16, w: 2, h: 1 },
+    { id: 'l6-m-planter-n', type: 'foliage', label: 'Planter Cover', x: 9, y: 5, w: 1, h: 1 },
+    { id: 'l6-m-planter-s', type: 'foliage', label: 'Planter Cover', x: 9, y: 12, w: 1, h: 1 },
+    { id: 'l6-e-servers', type: 'server_rack', label: 'Core Servers', x: 21, y: 1, w: 2, h: 1 },
+    { id: 'l6-e-shadow-s', type: 'shadow', label: 'Shadow Alcove', x: 21, y: 16, w: 2, h: 1 },
+    { id: 'l6-e-lockers', type: 'locker', label: 'Vault Lockers', x: 26, y: 14, w: 1, h: 2 },
+    { id: 'l6-v-shadow-n', type: 'shadow', label: 'Shadow Alcove', x: 29, y: 1, w: 2, h: 1 },
+    { id: 'l6-v-shadow-s', type: 'shadow', label: 'Shadow Alcove', x: 29, y: 16, w: 2, h: 1 },
+    { id: 'l6-v-planter-n', type: 'foliage', label: 'Planter Cover', x: 29, y: 6, w: 1, h: 1 },
+    { id: 'l6-v-planter-s', type: 'foliage', label: 'Planter Cover', x: 29, y: 11, w: 1, h: 1 },
+  ],
+  // 7 radio-linked guards spanning West, Blackout Core, Relay Breach, and Extraction Vault
+  guards: [
+    {
+      id: 'l6-west',
+      label: 'Staging Watch',
+      speed: 96,
+      hearingRadius: 60,
+      sensitivity: 'curious',
+      loop: false,
+      startIndex: 0,
+      waypoints: [
+        { tx: 6.0, ty: 4.0, pause: 0.65, lookAngles: [Math.PI * 0.5, 0] },
+        { tx: 6.0, ty: 13.0, pause: 0.65, lookAngles: [-Math.PI * 0.5, Math.PI] },
+      ],
+    },
+    {
+      id: 'l6-mid-north',
+      label: 'Bell Sentry N',
+      speed: 104,
+      hearingRadius: 74,
+      sensitivity: 'acoustic',
+      loop: false,
+      startIndex: 0,
+      waypoints: [
+        { tx: 11.5, ty: 2.5, pause: 0.55, lookAngles: [0, Math.PI * 0.5] },
+        { tx: 17.5, ty: 2.5, pause: 0.55, lookAngles: [Math.PI, Math.PI * 0.5] },
+      ],
+    },
+    {
+      id: 'l6-mid-ring',
+      label: 'Core Runner',
+      speed: 108,
+      hearingRadius: 66,
+      sensitivity: 'normal',
+      loop: true,
+      startIndex: 0,
+      waypoints: [
+        { tx: 10.5, ty: 6.0, pause: 0.5, lookAngles: [0, Math.PI * 0.5] },
+        { tx: 18.0, ty: 6.0, pause: 0.5, lookAngles: [Math.PI * 0.5, 0] },
+        { tx: 18.0, ty: 11.5, pause: 0.5, lookAngles: [Math.PI, -Math.PI * 0.5] },
+        { tx: 10.5, ty: 11.5, pause: 0.5, lookAngles: [-Math.PI * 0.5, Math.PI] },
+      ],
+    },
+    {
+      id: 'l6-mid-south',
+      label: 'Steam Sentry S',
+      speed: 102,
+      hearingRadius: 64,
+      sensitivity: 'curious',
+      loop: false,
+      startIndex: 1,
+      waypoints: [
+        { tx: 17.5, ty: 14.5, pause: 0.55, lookAngles: [Math.PI, -Math.PI * 0.5] },
+        { tx: 11.5, ty: 14.5, pause: 0.55, lookAngles: [0, -Math.PI * 0.5] },
+      ],
+    },
+    {
+      id: 'l6-east-north',
+      label: 'Relay Watch N',
+      speed: 114,
+      hearingRadius: 72,
+      sensitivity: 'acoustic',
+      loop: false,
+      startIndex: 0,
+      waypoints: [
+        { tx: 22.5, ty: 5.0, pause: 0.5, lookAngles: [Math.PI * 0.5, 0] },
+        { tx: 25.5, ty: 5.0, pause: 0.5, lookAngles: [Math.PI * 0.5, Math.PI] },
+      ],
+    },
+    {
+      id: 'l6-east-south',
+      label: 'Relay Watch S',
+      speed: 112,
+      hearingRadius: 68,
+      sensitivity: 'curious',
+      loop: false,
+      startIndex: 1,
+      waypoints: [
+        { tx: 25.5, ty: 12.0, pause: 0.5, lookAngles: [-Math.PI * 0.5, Math.PI] },
+        { tx: 22.5, ty: 12.0, pause: 0.5, lookAngles: [-Math.PI * 0.5, 0] },
+      ],
+    },
+    {
+      id: 'l6-warden',
+      label: 'Blackout Warden',
+      speed: 118,
+      hearingRadius: 76,
+      sensitivity: 'acoustic',
+      loop: false,
+      startIndex: 0,
+      waypoints: [
+        { tx: 28.2, ty: 3.0, pause: 0.5, lookAngles: [Math.PI * 0.5, Math.PI] },
+        { tx: 28.2, ty: 14.5, pause: 0.5, lookAngles: [-Math.PI * 0.5, Math.PI] },
+      ],
+    },
+  ],
+  stencils: [
+    { text: 'RADIO LINK', x: 3.5, y: 2.3 },
+    { text: 'CORE A (12s)', x: 12.0, y: 10.6 },
+    { text: 'CORE B', x: 22.5, y: 10.6 },
+    { text: 'BELL', x: 14.5, y: 1.2 },
+    { text: 'STEAM', x: 14.5, y: 16.05 },
+    { text: 'SPEAKER', x: 24.0, y: 1.55 },
+    { text: 'FINALE', x: 29.0, y: 6.2 },
+  ],
+  lights: [
+    { x: 160, y: 360, radius: 240, color: '148, 197, 255', alpha: 0.08 },
+    { x: 580, y: 90, radius: 180, color: '253, 224, 71', alpha: 0.1 },
+    { x: 580, y: 360, radius: 300, color: '248, 113, 113', alpha: 0.07 },
+    { x: 580, y: 610, radius: 170, color: '103, 232, 249', alpha: 0.09 },
+    { x: 960, y: 110, radius: 180, color: '192, 132, 252', alpha: 0.1 },
+    { x: 940, y: 360, radius: 210, color: '245, 158, 11', alpha: 0.09 },
+    { x: 1170, y: 360, radius: 210, color: '52, 211, 153', alpha: 0.11 },
+  ],
+};
+
+const LEVELS = [
+  LEVEL_TRAINING,
+  LEVEL_VAULT_WING,
+  LEVEL_RELAY_COMPLEX,
+  LEVEL_ACOUSTICS_LAB,
+  LEVEL_CITADEL,
+  LEVEL_BLACKOUT_CORE,
+];
 let currentLevelIndex = 0;
 let MAP = LEVELS[0];
 let GUARD_ROUTES = MAP.guards;
@@ -1871,8 +2219,10 @@ function loadLevel(index) {
     showBanner('STAGE 03: Relay Complex — [Q] Whisper / Chime / Claxon', '#fb7185', 3.0);
   } else if (currentLevelIndex === 3) {
     showBanner('STAGE 04: Acoustics Lab — Timed Switches & Sound Fixtures', '#c084fc', 3.2);
-  } else {
+  } else if (currentLevelIndex === 4) {
     showBanner('STAGE 05: The Citadel — 2 Decoys, No Regen, Recover & Collect!', '#f87171', 3.4);
+  } else {
+    showBanner('FINALE: Blackout Core — All Mechanics & Radio-Linked AI', '#fde047', 3.6);
   }
 
   buildStaticLayer();
@@ -2775,6 +3125,10 @@ function bindEvents() {
     }
     if (!event.repeat && event.code === 'Digit5') {
       loadLevel(4);
+      return;
+    }
+    if (!event.repeat && event.code === 'Digit6') {
+      loadLevel(5);
       return;
     }
     if (!event.repeat && event.code === 'KeyQ') {
@@ -3989,6 +4343,51 @@ function alertGuardsToNoise(nx, ny, noiseRadius, source = 'decoy') {
     heard.push(guard.id);
   }
 
+  // Advanced guard radio relay (Stage 06): high-priority alarms echo to nearby squadmates.
+  if (
+    MAP.radioRelayRadius &&
+    heard.length > 0 &&
+    (source === 'claxon' || source === 'bell' || source === 'speaker')
+  ) {
+    const relayR = MAP.radioRelayRadius;
+    const callers = state.guards.filter((g) => heard.includes(g.id));
+    for (const caller of callers) {
+      state.ripples.push({
+        x: caller.x,
+        y: caller.y,
+        radius: 10,
+        maxRadius: relayR * 0.65,
+        life: 0,
+        duration: 0.55,
+        color: '251, 113, 133',
+        alpha: 0.38,
+        lineWidth: 1.5,
+        dashed: true,
+      });
+      for (const ally of state.guards) {
+        if (heard.includes(ally.id)) continue;
+        if (Math.hypot(ally.x - caller.x, ally.y - caller.y) > relayR) continue;
+        const startCol = Math.floor(ally.x / s);
+        const startRow = Math.floor(ally.y / s);
+        const path = findTilePath(startCol, startRow, goalCol, goalRow);
+        ally.investigateTarget = { x: nx, y: ny };
+        ally.investigateSource = source;
+        ally.responseProfile = incomingProfile;
+        ally.inspectDurationCurrent = incomingProfile.inspectDuration;
+        ally.alertPulse = 1.0;
+        ally.hearingFlash = 0.9;
+        ally.heardFrom = { x: caller.x, y: caller.y };
+        ally.heardLineTimer = 0.9;
+        if (path && path.length > 0) {
+          ally.investigatePath = path;
+          ally.mode = 'alert';
+          ally.alertTimer = 0.2;
+        }
+        heard.push(ally.id);
+      }
+    }
+  }
+
   return heard;
 }
 
@@ -4749,7 +5148,9 @@ function updateDynamicLevelElements(dt) {
               ? 'STAGE 03 COMPLETE  —  Press Enter or 4 for Stage 04'
               : currentLevelIndex === 3
                 ? 'STAGE 04 COMPLETE  —  Press Enter or 5 for Stage 05'
-                : 'CITADEL CLEARED!  —  Press Enter or 1 to Replay Campaign';
+                : currentLevelIndex === 4
+                  ? 'STAGE 05 COMPLETE  —  Press Enter or 6 for Finale'
+                  : 'BLACKOUT CORE CLEARED!  —  Campaign Complete! Enter / 1 to Replay';
       showBanner(nextMsg, '#34d399', 999);
       playDecoySound('land', 'high');
     }
@@ -6079,7 +6480,7 @@ function renderBezelHud(hoverText) {
   // Top outer wall bezel: stage title & compact environment legend
   ctx.textAlign = 'left';
   ctx.fillStyle = '#e2e8f0';
-  ctx.fillText(`${MAP.title}   [1-5: Stage  Q: Noise  R: Reset]`, 20, 15);
+  ctx.fillText(`${MAP.title}   [1-6: Stage  Q: Noise  R: Reset]`, 20, 15);
 
   const legend = [
     { label: 'WALL', color: '#253247' },
