@@ -24,9 +24,32 @@ const PLAYER_CONFIG = {
 const GUARD_CONFIG = {
   radius: 14,
   turnSpeed: 6.5,
+  investigateSpeed: 96,
+  inspectDuration: 2.8,
   coneRange: 175,
   coneHalfAngle: 0.45, // ~26 degrees each side (~52° FOV)
   coneRays: 28,
+};
+
+const DECOY_CONFIG = {
+  maxCharges: 3,
+  rechargeTime: 5.0,
+  throwCooldown: 0.45,
+  maxThrowRange: 280,
+  minThrowRange: 24,
+  throwSpeed: 500,
+  peakHeight: 42,
+  radius: 5,
+  restitution: 0.48,
+  activeDuration: 2.6,
+  pulseCount: 3,
+  pulseInterval: 0.52,
+  wallBounceNoise: 75,
+  noiseRadiusByTier: {
+    low: 140,    // Carpet muffles the decoy
+    medium: 220, // Standard tile/concrete clang
+    high: 310,   // Metal grate echoes loudly
+  },
 };
 
 // Guard patrol definitions (coordinates are tile centers in grid space).
@@ -366,6 +389,10 @@ function createGuards() {
       mode: 'patrol',
       pauseTimer: 0,
       pauseDuration: 0,
+      investigatePath: [],
+      investigateTarget: null,
+      inspectTimer: 0,
+      alertPulse: 0,
       moving: false,
       walkPhase: idx * 1.3,
       prevStepCycle: 0,
@@ -400,6 +427,12 @@ const state = {
     prevStepCycle: 0,
     cloakBlend: 0,
   },
+  decoyAmmo: {
+    charges: DECOY_CONFIG.maxCharges,
+    rechargeTimer: 0,
+    cooldown: 0,
+  },
+  decoys: [],
   guards: createGuards(),
   ripples: [],
   input: {
@@ -1182,6 +1215,10 @@ function bindEvents() {
       event.preventDefault();
     }
     state.input.keys.add(event.code);
+
+    if (!event.repeat && (event.code === 'KeyE' || event.code === 'KeyF' || event.code === 'Space')) {
+      throwDecoyFromInput();
+    }
   });
 
   window.addEventListener('keyup', (event) => {
@@ -1206,8 +1243,12 @@ function bindEvents() {
   canvas.addEventListener('pointermove', updatePointerPosition);
 
   canvas.addEventListener('pointerdown', (event) => {
+    if (event.button !== 0) {
+      return;
+    }
     state.input.pointer.down = true;
     updatePointerPosition(event);
+    throwDecoy(state.input.pointer.x, state.input.pointer.y);
   });
 
   window.addEventListener('pointerup', () => {
@@ -1501,7 +1542,480 @@ function spawnGuardGrateRipple(guard) {
   });
 }
 
+// Optional lightweight Web Audio SFX for throws, wall bounces, and landings.
+let audioCtx = null;
+
+function ensureAudioContext() {
+  if (audioCtx) {
+    if (audioCtx.state === 'suspended') {
+      audioCtx.resume().catch(() => {});
+    }
+    return audioCtx;
+  }
+  const AudioCtor = window.AudioContext || window.webkitAudioContext;
+  if (!AudioCtor) {
+    return null;
+  }
+  try {
+    audioCtx = new AudioCtor();
+  } catch {
+    return null;
+  }
+  return audioCtx;
+}
+
+function playDecoySound(kind, noiseTier) {
+  const ac = ensureAudioContext();
+  if (!ac) {
+    return;
+  }
+  const now = ac.currentTime;
+  try {
+    const osc = ac.createOscillator();
+    const gain = ac.createGain();
+    osc.connect(gain);
+    gain.connect(ac.destination);
+
+    if (kind === 'throw') {
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(220, now);
+      osc.frequency.exponentialRampToValueAtTime(420, now + 0.08);
+      gain.gain.setValueAtTime(0.045, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.09);
+      osc.start(now);
+      osc.stop(now + 0.1);
+    } else if (kind === 'bounce') {
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(680, now);
+      osc.frequency.exponentialRampToValueAtTime(340, now + 0.07);
+      gain.gain.setValueAtTime(0.05, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.08);
+      osc.start(now);
+      osc.stop(now + 0.09);
+    } else {
+      // Landing chime scaled by floor acoustics
+      const baseFreq = noiseTier === 'high' ? 920 : noiseTier === 'low' ? 280 : 580;
+      const peakGain = noiseTier === 'high' ? 0.1 : noiseTier === 'low' ? 0.04 : 0.07;
+      const decay = noiseTier === 'high' ? 0.34 : noiseTier === 'low' ? 0.14 : 0.24;
+      osc.type = noiseTier === 'high' ? 'square' : 'triangle';
+      osc.frequency.setValueAtTime(baseFreq, now);
+      osc.frequency.exponentialRampToValueAtTime(baseFreq * 0.62, now + decay);
+      gain.gain.setValueAtTime(peakGain, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + decay);
+      osc.start(now);
+      osc.stop(now + decay + 0.02);
+    }
+  } catch {
+    // Ignore audio synthesis errors on restricted platforms.
+  }
+}
+
+function getFloorNoiseTier(x, y) {
+  const col = Math.floor(x / GAME_CONFIG.tileSize);
+  const row = Math.floor(y / GAME_CONFIG.tileSize);
+  const floor = getFloorAt(col, row);
+  return floor ? FLOOR_TYPES[floor.type].noise : 'medium';
+}
+
+function getDecoyAimTarget(rawX, rawY) {
+  const p = state.player;
+  const dx = rawX - p.x;
+  const dy = rawY - p.y;
+  const rawDist = Math.hypot(dx, dy);
+  const clampedDist = Math.min(DECOY_CONFIG.maxThrowRange, Math.max(DECOY_CONFIG.minThrowRange, rawDist));
+  const angle = rawDist > 1e-4 ? Math.atan2(dy, dx) : p.angle;
+  const tx = p.x + Math.cos(angle) * clampedDist;
+  const ty = p.y + Math.sin(angle) * clampedDist;
+
+  // Stop preview at the first solid wall hit so banking/blocking reads clearly.
+  const hit = castWallRay(p.x, p.y, angle, clampedDist);
+  const bounced = hit.dist < clampedDist - 2;
+  const landingX = bounced ? hit.x - Math.cos(angle) * (DECOY_CONFIG.radius + 2) : tx;
+  const landingY = bounced ? hit.y - Math.sin(angle) * (DECOY_CONFIG.radius + 2) : ty;
+  const safe = resolveWallCollisions(landingX, landingY, DECOY_CONFIG.radius);
+  return {
+    targetX: tx,
+    targetY: ty,
+    previewX: safe.x,
+    previewY: safe.y,
+    angle,
+    dist: clampedDist,
+    bounced,
+    tier: getFloorNoiseTier(safe.x, safe.y),
+  };
+}
+
+function throwDecoyFromInput() {
+  if (state.input.pointer.inside) {
+    throwDecoy(state.input.pointer.x, state.input.pointer.y);
+    return;
+  }
+  const p = state.player;
+  const tx = p.x + Math.cos(p.angle) * 180;
+  const ty = p.y + Math.sin(p.angle) * 180;
+  throwDecoy(tx, ty);
+}
+
+function throwDecoy(rawTargetX, rawTargetY) {
+  const ammo = state.decoyAmmo;
+  if (ammo.charges <= 0 || ammo.cooldown > 0) {
+    return false;
+  }
+
+  const p = state.player;
+  const aim = getDecoyAimTarget(rawTargetX, rawTargetY);
+  const duration = Math.max(0.2, Math.min(0.56, aim.dist / DECOY_CONFIG.throwSpeed));
+  const vx = (Math.cos(aim.angle) * aim.dist) / duration;
+  const vy = (Math.sin(aim.angle) * aim.dist) / duration;
+
+  ammo.charges -= 1;
+  ammo.cooldown = DECOY_CONFIG.throwCooldown;
+
+  // Turn player slightly toward throw direction for snappy feel.
+  p.angle = aim.angle;
+
+  state.decoys.push({
+    x: p.x + Math.cos(aim.angle) * (p.radius + 2),
+    y: p.y + Math.sin(aim.angle) * (p.radius + 2),
+    z: 10,
+    vx,
+    vy,
+    vz: (4 * DECOY_CONFIG.peakHeight) / duration,
+    gravity: (8 * DECOY_CONFIG.peakHeight) / (duration * duration),
+    spin: 0,
+    phase: 'flying',
+    bounces: 0,
+    activeTimer: 0,
+    pulseTimer: 0,
+    pulsesLeft: DECOY_CONFIG.pulseCount,
+    noiseTier: 'medium',
+    noiseRadius: DECOY_CONFIG.noiseRadiusByTier.medium,
+  });
+
+  playDecoySound('throw', 'medium');
+  return true;
+}
+
+function spawnNoiseRing(x, y, maxRadius, tier, isBounce) {
+  const color = isBounce
+    ? '148, 163, 184'
+    : tier === 'high'
+      ? '245, 158, 11'
+      : tier === 'low'
+        ? '125, 211, 252'
+        : '251, 191, 36';
+  state.ripples.push({
+    x,
+    y,
+    radius: 6,
+    maxRadius,
+    life: 0,
+    duration: isBounce ? 0.42 : tier === 'high' ? 0.92 : 0.72,
+    color,
+    alpha: isBounce ? 0.4 : 0.72,
+    lineWidth: isBounce ? 1.5 : 2.4,
+    dashed: !isBounce,
+  });
+}
+
+function findTilePath(startCol, startRow, goalCol, goalRow) {
+  if (isWallTile(goalCol, goalRow)) {
+    return null;
+  }
+  const cols = GAME_CONFIG.cols;
+  const rows = GAME_CONFIG.rows;
+  const startKey = startRow * cols + startCol;
+  const goalKey = goalRow * cols + goalCol;
+  if (startKey === goalKey) {
+    return [];
+  }
+
+  const visited = new Uint8Array(cols * rows);
+  const parent = new Int32Array(cols * rows);
+  parent.fill(-1);
+
+  const queue = [startKey];
+  visited[startKey] = 1;
+  let head = 0;
+
+  while (head < queue.length) {
+    const curr = queue[head];
+    head += 1;
+    if (curr === goalKey) {
+      break;
+    }
+
+    const cx = curr % cols;
+    const cy = Math.floor(curr / cols);
+    const dirs = [
+      [1, 0],
+      [-1, 0],
+      [0, 1],
+      [0, -1],
+    ];
+    for (const [dx, dy] of dirs) {
+      const nx = cx + dx;
+      const ny = cy + dy;
+      if (nx < 0 || nx >= cols || ny < 0 || ny >= rows || isWallTile(nx, ny)) {
+        continue;
+      }
+      const nextKey = ny * cols + nx;
+      if (visited[nextKey]) {
+        continue;
+      }
+      visited[nextKey] = 1;
+      parent[nextKey] = curr;
+      queue.push(nextKey);
+    }
+  }
+
+  if (parent[goalKey] === -1) {
+    return null;
+  }
+
+  const s = GAME_CONFIG.tileSize;
+  const path = [];
+  let node = goalKey;
+  while (node !== startKey && node !== -1) {
+    const nx = node % cols;
+    const ny = Math.floor(node / cols);
+    path.push({ x: (nx + 0.5) * s, y: (ny + 0.5) * s });
+    node = parent[node];
+  }
+  path.reverse();
+  return path;
+}
+
+function alertGuardsToNoise(nx, ny, noiseRadius) {
+  const s = GAME_CONFIG.tileSize;
+  const goalCol = Math.floor(nx / s);
+  const goalRow = Math.floor(ny / s);
+
+  for (const guard of state.guards) {
+    const dist = Math.hypot(guard.x - nx, guard.y - ny);
+    if (dist > noiseRadius) {
+      continue;
+    }
+
+    const startCol = Math.floor(guard.x / s);
+    const startRow = Math.floor(guard.y / s);
+    const path = findTilePath(startCol, startRow, goalCol, goalRow);
+
+    guard.investigateTarget = { x: nx, y: ny };
+    guard.alertPulse = 1.0;
+
+    if (path && path.length > 0) {
+      guard.mode = 'investigate';
+      guard.investigatePath = path;
+      guard.inspectTimer = 0;
+    } else {
+      // Already on the noise tile (or adjacent): stop and inspect it directly.
+      guard.mode = 'inspect';
+      guard.investigatePath = [];
+      guard.inspectTimer = GUARD_CONFIG.inspectDuration;
+      guard.angle = Math.atan2(ny - guard.y, nx - guard.x);
+    }
+  }
+}
+
+function updateDecoys(dt) {
+  const ammo = state.decoyAmmo;
+  if (ammo.cooldown > 0) {
+    ammo.cooldown = Math.max(0, ammo.cooldown - dt);
+  }
+  if (ammo.charges < DECOY_CONFIG.maxCharges) {
+    ammo.rechargeTimer += dt;
+    if (ammo.rechargeTimer >= DECOY_CONFIG.rechargeTime) {
+      ammo.rechargeTimer -= DECOY_CONFIG.rechargeTime;
+      ammo.charges += 1;
+    }
+  } else {
+    ammo.rechargeTimer = 0;
+  }
+
+  for (let i = state.decoys.length - 1; i >= 0; i -= 1) {
+    const decoy = state.decoys[i];
+
+    if (decoy.phase === 'flying') {
+      decoy.spin += dt * 16;
+      const nextX = decoy.x + decoy.vx * dt;
+      const nextY = decoy.y + decoy.vy * dt;
+
+      const hitWallX = isWallTile(
+        Math.floor((nextX + Math.sign(decoy.vx) * DECOY_CONFIG.radius) / GAME_CONFIG.tileSize),
+        Math.floor(decoy.y / GAME_CONFIG.tileSize)
+      );
+      const hitWallY = isWallTile(
+        Math.floor(decoy.x / GAME_CONFIG.tileSize),
+        Math.floor((nextY + Math.sign(decoy.vy) * DECOY_CONFIG.radius) / GAME_CONFIG.tileSize)
+      );
+
+      let bounced = false;
+      if (hitWallX) {
+        decoy.vx = -decoy.vx * DECOY_CONFIG.restitution;
+        bounced = true;
+      } else {
+        decoy.x = nextX;
+      }
+
+      if (hitWallY) {
+        decoy.vy = -decoy.vy * DECOY_CONFIG.restitution;
+        bounced = true;
+      } else {
+        decoy.y = nextY;
+      }
+
+      const safe = resolveWallCollisions(decoy.x, decoy.y, DECOY_CONFIG.radius);
+      decoy.x = safe.x;
+      decoy.y = safe.y;
+
+      if (bounced && decoy.bounces < 2) {
+        decoy.bounces += 1;
+        decoy.vz *= 0.65;
+        spawnNoiseRing(decoy.x, decoy.y, DECOY_CONFIG.wallBounceNoise, 'medium', true);
+        playDecoySound('bounce', 'medium');
+      }
+
+      decoy.vz -= decoy.gravity * dt;
+      decoy.z += decoy.vz * dt;
+
+      if (decoy.z <= 0) {
+        decoy.z = 0;
+        decoy.vx = 0;
+        decoy.vy = 0;
+        decoy.vz = 0;
+        decoy.phase = 'active';
+        decoy.noiseTier = getFloorNoiseTier(decoy.x, decoy.y);
+        decoy.noiseRadius = DECOY_CONFIG.noiseRadiusByTier[decoy.noiseTier];
+        decoy.pulseTimer = 0;
+        decoy.pulsesLeft = DECOY_CONFIG.pulseCount - 1;
+
+        spawnNoiseRing(decoy.x, decoy.y, decoy.noiseRadius, decoy.noiseTier, false);
+        alertGuardsToNoise(decoy.x, decoy.y, decoy.noiseRadius);
+        playDecoySound('land', decoy.noiseTier);
+      }
+      continue;
+    }
+
+    // Active distraction lure emitting follow-up acoustic rings.
+    decoy.activeTimer += dt;
+    decoy.pulseTimer += dt;
+    if (decoy.pulsesLeft > 0 && decoy.pulseTimer >= DECOY_CONFIG.pulseInterval) {
+      decoy.pulseTimer = 0;
+      decoy.pulsesLeft -= 1;
+      spawnNoiseRing(decoy.x, decoy.y, decoy.noiseRadius * 0.85, decoy.noiseTier, false);
+    }
+
+    if (decoy.activeTimer >= DECOY_CONFIG.activeDuration) {
+      state.decoys.splice(i, 1);
+    }
+  }
+}
+
 function updateGuard(guard, dt) {
+  guard.alertPulse = Math.max(0, guard.alertPulse - dt * 1.4);
+
+  // Move along a BFS path during 'investigate' or 'return' modes.
+  if (guard.mode === 'investigate' || guard.mode === 'return') {
+    if (guard.investigatePath.length === 0) {
+      if (guard.mode === 'investigate') {
+        guard.mode = 'inspect';
+        guard.inspectTimer = GUARD_CONFIG.inspectDuration;
+      } else {
+        guard.mode = 'patrol';
+      }
+      updateGuardCone(guard);
+      return;
+    }
+
+    const wp = guard.investigatePath[0];
+    const dx = wp.x - guard.x;
+    const dy = wp.y - guard.y;
+    const dist = Math.hypot(dx, dy);
+    const speed = guard.mode === 'investigate' ? GUARD_CONFIG.investigateSpeed : guard.speed;
+    const step = speed * dt;
+
+    if (dist <= Math.max(3, step)) {
+      guard.x = wp.x;
+      guard.y = wp.y;
+      guard.investigatePath.shift();
+      guard.moving = false;
+      if (guard.investigatePath.length === 0) {
+        if (guard.mode === 'investigate') {
+          guard.mode = 'inspect';
+          guard.inspectTimer = GUARD_CONFIG.inspectDuration;
+        } else {
+          guard.mode = 'patrol';
+        }
+      }
+    } else {
+      const dirX = dx / dist;
+      const dirY = dy / dist;
+      const resolved = resolveWallCollisions(
+        guard.x + dirX * step,
+        guard.y + dirY * step,
+        guard.radius
+      );
+      guard.x = resolved.x;
+      guard.y = resolved.y;
+      guard.moving = true;
+
+      const targetAngle = Math.atan2(dirY, dirX);
+      const diff = normalizeAngle(targetAngle - guard.angle);
+      guard.angle += diff * (1 - Math.exp(-GUARD_CONFIG.turnSpeed * 1.8 * dt));
+
+      guard.walkPhase += dt * (guard.mode === 'investigate' ? 9.8 : 7.6);
+      const stepCycle = Math.floor(guard.walkPhase / Math.PI);
+      if (stepCycle !== guard.prevStepCycle) {
+        guard.prevStepCycle = stepCycle;
+        guard.stepSide *= -1;
+        spawnGuardGrateRipple(guard);
+      }
+    }
+
+    updateGuardCone(guard);
+    return;
+  }
+
+  // Sweep flashlight back and forth over the decoy location before returning.
+  if (guard.mode === 'inspect') {
+    guard.moving = false;
+    guard.inspectTimer -= dt;
+    guard.walkPhase *= 0.85;
+    guard.prevStepCycle = Math.floor(guard.walkPhase / Math.PI);
+
+    if (guard.investigateTarget) {
+      const baseAngle = Math.atan2(
+        guard.investigateTarget.y - guard.y,
+        guard.investigateTarget.x - guard.x
+      );
+      const sweep = Math.sin(guard.inspectTimer * 2.8) * 0.65;
+      const diff = normalizeAngle(baseAngle + sweep - guard.angle);
+      guard.angle += diff * (1 - Math.exp(-GUARD_CONFIG.turnSpeed * dt));
+    }
+
+    if (guard.inspectTimer <= 0) {
+      const s = GAME_CONFIG.tileSize;
+      const homeWp = guard.waypoints[guard.waypointIndex];
+      const returnPath = findTilePath(
+        Math.floor(guard.x / s),
+        Math.floor(guard.y / s),
+        Math.floor(homeWp.x / s),
+        Math.floor(homeWp.y / s)
+      );
+      guard.investigateTarget = null;
+      if (returnPath && returnPath.length > 0) {
+        guard.mode = 'return';
+        guard.investigatePath = returnPath;
+      } else {
+        guard.mode = 'patrol';
+      }
+    }
+
+    updateGuardCone(guard);
+    return;
+  }
+
   const targetWp = guard.waypoints[guard.waypointIndex];
 
   if (guard.mode === 'pause') {
@@ -1587,6 +2101,7 @@ function update(dt) {
   }
 
   updatePlayer(dt);
+  updateDecoys(dt);
   for (const guard of state.guards) {
     updateGuard(guard, dt);
   }
@@ -1680,12 +2195,118 @@ function renderFootstepRipples() {
     const t = ripple.life / ripple.duration;
     const alpha = ripple.alpha * (1 - t);
     ctx.strokeStyle = `rgba(${ripple.color}, ${alpha.toFixed(3)})`;
-    ctx.lineWidth = 1.5;
+    ctx.lineWidth = ripple.lineWidth || 1.5;
+    if (ripple.dashed) {
+      ctx.setLineDash([8, 6]);
+    } else {
+      ctx.setLineDash([]);
+    }
     ctx.beginPath();
     ctx.arc(ripple.x, ripple.y, ripple.radius, 0, Math.PI * 2);
     ctx.stroke();
   }
+  ctx.setLineDash([]);
   ctx.restore();
+}
+
+function renderDecoyAimPreview() {
+  if (!state.input.pointer.inside || state.decoyAmmo.charges <= 0) {
+    return;
+  }
+
+  const py = state.input.pointer.y;
+  if (py <= GAME_CONFIG.tileSize || py >= GAME_CONFIG.height - GAME_CONFIG.tileSize) {
+    return;
+  }
+
+  const p = state.player;
+  const aim = getDecoyAimTarget(state.input.pointer.x, state.input.pointer.y);
+  const noiseRadius = DECOY_CONFIG.noiseRadiusByTier[aim.tier];
+  const colorRgb =
+    aim.tier === 'high' ? '245, 158, 11' : aim.tier === 'low' ? '125, 211, 252' : '251, 191, 36';
+
+  ctx.save();
+  // Subtle preview of the acoustic radius at the landing spot.
+  ctx.strokeStyle = `rgba(${colorRgb}, 0.16)`;
+  ctx.fillStyle = `rgba(${colorRgb}, 0.03)`;
+  ctx.lineWidth = 1;
+  ctx.setLineDash([6, 6]);
+  ctx.beginPath();
+  ctx.arc(aim.previewX, aim.previewY, noiseRadius, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.stroke();
+
+  // Gentle curved throw arc from player to landing target.
+  const midX = (p.x + aim.previewX) / 2;
+  const midY = (p.y + aim.previewY) / 2 - Math.min(28, aim.dist * 0.12);
+  ctx.strokeStyle = `rgba(${colorRgb}, 0.34)`;
+  ctx.lineWidth = 1.4;
+  ctx.setLineDash([4, 5]);
+  ctx.beginPath();
+  ctx.moveTo(p.x, p.y);
+  ctx.quadraticCurveTo(midX, midY, aim.previewX, aim.previewY);
+  ctx.stroke();
+  ctx.setLineDash([]);
+
+  // Landing reticle pip
+  ctx.strokeStyle = `rgba(${colorRgb}, 0.65)`;
+  ctx.lineWidth = 1.4;
+  ctx.beginPath();
+  ctx.arc(aim.previewX, aim.previewY, 6, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.fillStyle = `rgba(${colorRgb}, 0.7)`;
+  ctx.beginPath();
+  ctx.arc(aim.previewX, aim.previewY, 2, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
+}
+
+function renderDecoys() {
+  for (const decoy of state.decoys) {
+    const scale = 1 + decoy.z * 0.012;
+    const shadowAlpha = Math.max(0.18, 0.5 - decoy.z * 0.007);
+    const activePulse =
+      decoy.phase === 'active' ? (Math.sin(state.elapsed * 18) + 1) / 2 : 0;
+
+    ctx.save();
+    // Ground shadow directly beneath arc position
+    ctx.fillStyle = `rgba(2, 6, 23, ${shadowAlpha.toFixed(3)})`;
+    ctx.beginPath();
+    ctx.ellipse(decoy.x + 1.5, decoy.y + 2, 5.5, 4, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Fade out gently in final 0.5s of active duration
+    if (decoy.phase === 'active') {
+      const remaining = DECOY_CONFIG.activeDuration - decoy.activeTimer;
+      if (remaining < 0.5) {
+        ctx.globalAlpha = Math.max(0, remaining / 0.5);
+      }
+    }
+
+    // Elevated decoy puck body (wind-up brass noise chime)
+    ctx.translate(decoy.x, decoy.y - decoy.z);
+    ctx.scale(scale, scale);
+    ctx.rotate(decoy.spin);
+
+    ctx.fillStyle = '#334155';
+    ctx.strokeStyle = decoy.noiseTier === 'high' ? '#fbbf24' : '#f59e0b';
+    ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    ctx.arc(0, 0, DECOY_CONFIG.radius + 0.5, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+
+    // Brass chime notch & flashing beacon dot
+    ctx.fillStyle = '#1e293b';
+    ctx.fillRect(-3, -1, 6, 2);
+
+    ctx.fillStyle =
+      decoy.phase === 'active' && activePulse > 0.45 ? '#fef08a' : '#f59e0b';
+    ctx.beginPath();
+    ctx.arc(0, 0, 2.1, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  }
 }
 
 function renderPlayer() {
@@ -1757,8 +2378,8 @@ function renderPlayer() {
   ctx.fill();
   ctx.stroke();
 
-  // Tiny decoy rig status LED on pack
-  ctx.fillStyle = accentColor;
+  // Tiny decoy rig status LED on pack (dims when out of charges)
+  ctx.fillStyle = state.decoyAmmo.charges > 0 ? accentColor : '#475569';
   ctx.beginPath();
   ctx.arc(-8.5, 0, 1.5, 0, Math.PI * 2);
   ctx.fill();
@@ -1848,6 +2469,7 @@ function renderGuardCones() {
       continue;
     }
 
+    const investigating = guard.mode === 'investigate' || guard.mode === 'inspect';
     const grad = ctx.createRadialGradient(
       guard.x,
       guard.y,
@@ -1856,9 +2478,15 @@ function renderGuardCones() {
       guard.y,
       GUARD_CONFIG.coneRange
     );
-    grad.addColorStop(0, 'rgba(251, 191, 36, 0.24)');
-    grad.addColorStop(0.55, 'rgba(245, 158, 11, 0.11)');
-    grad.addColorStop(1, 'rgba(245, 158, 11, 0)');
+    if (investigating) {
+      grad.addColorStop(0, 'rgba(251, 146, 60, 0.3)');
+      grad.addColorStop(0.55, 'rgba(234, 88, 12, 0.14)');
+      grad.addColorStop(1, 'rgba(234, 88, 12, 0)');
+    } else {
+      grad.addColorStop(0, 'rgba(251, 191, 36, 0.24)');
+      grad.addColorStop(0.55, 'rgba(245, 158, 11, 0.11)');
+      grad.addColorStop(1, 'rgba(245, 158, 11, 0)');
+    }
 
     ctx.beginPath();
     ctx.moveTo(pts[0].x, pts[0].y);
@@ -2028,19 +2656,51 @@ function renderGuards() {
     ctx.fillRect(4.8, -1.6, 1.8, 3.2);
 
     ctx.restore();
+
+    // Floating '?' indicator when investigating or inspecting a noise decoy
+    if (guard.mode === 'investigate' || guard.mode === 'inspect') {
+      const floatY = Math.sin(state.elapsed * 6 + guard.ledPhase) * 2;
+      const scale = 1 + guard.alertPulse * 0.35;
+      ctx.save();
+      ctx.translate(guard.x, guard.y - 24 + floatY);
+      ctx.scale(scale, scale);
+      ctx.fillStyle = '#0f172a';
+      ctx.strokeStyle = '#fb923c';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.arc(0, 0, 8.5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.fillStyle = '#fed7aa';
+      ctx.font = '700 12px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('?', 0, 0.5);
+      ctx.restore();
+    }
   }
 }
 
 function renderHoverInspector() {
   if (!state.input.pointer.inside) {
-    return 'WASD / Arrows: Move  |  Shift: Sneak  |  Hover map to inspect';
+    return 'WASD: Move  |  Shift: Sneak  |  Click / E: Throw Decoy';
   }
 
   const px = state.input.pointer.x;
   const py = state.input.pointer.y;
   for (const guard of state.guards) {
     if (Math.hypot(px - guard.x, py - guard.y) <= guard.radius + 6) {
-      const modeLabel = guard.mode === 'pause' ? 'Scanning' : 'Patrolling';
+      const modeLabel =
+        guard.mode === 'investigate'
+          ? 'Investigating Noise'
+          : guard.mode === 'inspect'
+            ? 'Inspecting Decoy'
+            : guard.mode === 'return'
+              ? 'Returning'
+              : guard.mode === 'pause'
+                ? 'Scanning'
+                : 'Patrolling';
       ctx.save();
       ctx.strokeStyle = '#fbbf24';
       ctx.lineWidth = 1.8;
@@ -2158,8 +2818,42 @@ function renderBezelHud(hoverText) {
   ctx.fillStyle = '#94a3b8';
   ctx.fillText(fpsLabel, width - 20, height - 20);
   const fpsW = ctx.measureText(fpsLabel).width;
+
+  // Compact decoy charge pips beside FPS
+  const pipsRight = width - 20 - fpsW;
+  const pipGap = 11;
+  const pipsStartX = pipsRight - DECOY_CONFIG.maxCharges * pipGap - 6;
+  for (let i = 0; i < DECOY_CONFIG.maxCharges; i += 1) {
+    const cx = pipsStartX + i * pipGap + 4;
+    const cy = height - 20;
+    const filled = i < state.decoyAmmo.charges;
+    ctx.beginPath();
+    ctx.arc(cx, cy, 3.6, 0, Math.PI * 2);
+    if (filled) {
+      ctx.fillStyle = '#fbbf24';
+      ctx.fill();
+    } else {
+      ctx.strokeStyle = 'rgba(148, 163, 184, 0.45)';
+      ctx.lineWidth = 1.2;
+      ctx.stroke();
+      // Subtle radial fill cue on the currently recharging pip
+      if (i === state.decoyAmmo.charges && state.decoyAmmo.rechargeTimer > 0) {
+        const frac = state.decoyAmmo.rechargeTimer / DECOY_CONFIG.rechargeTime;
+        ctx.strokeStyle = '#f59e0b';
+        ctx.beginPath();
+        ctx.arc(cx, cy, 3.6, -Math.PI / 2, -Math.PI / 2 + frac * Math.PI * 2);
+        ctx.stroke();
+      }
+    }
+  }
+
+  const decoyPrefix = '  |  DECOYS ';
+  ctx.fillStyle = '#94a3b8';
+  ctx.fillText(decoyPrefix, pipsStartX - 2, height - 20);
+  const decoyPrefixW = ctx.measureText(decoyPrefix).width;
+
   ctx.fillStyle = statusColor;
-  ctx.fillText(statusText, width - 20 - fpsW, height - 20);
+  ctx.fillText(statusText, pipsStartX - 2 - decoyPrefixW, height - 20);
   ctx.restore();
 }
 
@@ -2172,7 +2866,9 @@ function render() {
 
   renderDynamicDetails();
   renderFootstepRipples();
+  renderDecoyAimPreview();
   renderGuardCones();
+  renderDecoys();
   renderGuards();
   renderPlayer();
   const hoverText = renderHoverInspector();
