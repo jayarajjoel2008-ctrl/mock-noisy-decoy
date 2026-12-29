@@ -26,9 +26,25 @@ const GUARD_CONFIG = {
   turnSpeed: 6.5,
   investigateSpeed: 96,
   inspectDuration: 2.8,
+  hearingRadius: 56, // ~1.4m base noise detection radius around each guard
   coneRange: 175,
   coneHalfAngle: 0.45, // ~26 degrees each side (~52° FOV)
   coneRays: 28,
+};
+
+const NOISE_CONFIG = {
+  hiddenMultiplier: 0.5,
+  footstepRadiusByTier: {
+    low: { sneak: 16, walk: 34 },    // Carpet footsteps stay quiet
+    medium: { sneak: 28, walk: 74 }, // Standard tile/concrete footsteps
+    high: { sneak: 68, walk: 136 },  // Metal grate footsteps carry loudly
+  },
+  priorityBySource: {
+    footstep: 1,
+    bounce: 2,
+    pulse: 3,
+    decoy: 3,
+  },
 };
 
 const DECOY_CONFIG = {
@@ -54,11 +70,12 @@ const DECOY_CONFIG = {
   activeDuration: 2.6,
   pulseCount: 3,
   pulseInterval: 0.52,
-  wallBounceNoise: 75,
+  wallBounceNoise: 55,
+  // Paired with guard.hearingRadius (56px) for exact circle-overlap detection.
   noiseRadiusByTier: {
-    low: 140,    // Carpet muffles the decoy
-    medium: 220, // Standard tile/concrete clang
-    high: 310,   // Metal grate echoes loudly
+    low: 105,    // Carpet: 105 + 56 = 161px total reach
+    medium: 175, // Standard: 175 + 56 = 231px total reach
+    high: 255,   // Metal grate: 255 + 56 = 311px total reach
   },
 };
 
@@ -401,8 +418,13 @@ function createGuards() {
       pauseDuration: 0,
       investigatePath: [],
       investigateTarget: null,
+      investigateSource: null,
       inspectTimer: 0,
       alertPulse: 0,
+      hearingRadius: GUARD_CONFIG.hearingRadius,
+      hearingFlash: 0,
+      heardFrom: null,
+      heardLineTimer: 0,
       moving: false,
       walkPhase: idx * 1.3,
       prevStepCycle: 0,
@@ -1343,33 +1365,38 @@ function resolveWallCollisions(x, y, radius) {
 
 function spawnFootstepRipple(x, y, floorType, sneaking) {
   const noiseLevel = floorType ? FLOOR_TYPES[floorType].noise : 'medium';
-  let maxRadius = 22;
-  let color = '148, 163, 184';
-  let alpha = 0.28;
+  const tierTable = NOISE_CONFIG.footstepRadiusByTier[noiseLevel];
+  const baseRadius = sneaking ? tierTable.sneak : tierTable.walk;
+  const maxRadius = state.player.hiddenSpot
+    ? baseRadius * NOISE_CONFIG.hiddenMultiplier
+    : baseRadius;
 
+  let color = '148, 163, 184';
+  let alpha = sneaking ? 0.2 : 0.34;
   if (noiseLevel === 'high') {
-    maxRadius = sneaking ? 32 : 58;
     color = '245, 158, 11';
-    alpha = sneaking ? 0.34 : 0.52;
+    alpha = sneaking ? 0.36 : 0.58;
   } else if (noiseLevel === 'low') {
-    maxRadius = sneaking ? 10 : 15;
     color = '125, 211, 252';
-    alpha = sneaking ? 0.14 : 0.22;
-  } else if (sneaking) {
-    maxRadius = 14;
-    alpha = 0.18;
+    alpha = sneaking ? 0.14 : 0.24;
   }
 
+  // Visual ripple matches exact detectable footstep noise radius.
   state.ripples.push({
     x,
     y,
     radius: 5,
     maxRadius,
     life: 0,
-    duration: noiseLevel === 'high' ? 0.65 : 0.45,
+    duration: noiseLevel === 'high' ? 0.68 : 0.48,
     color,
     alpha,
+    lineWidth: noiseLevel === 'high' && !sneaking ? 1.9 : 1.4,
+    dashed: noiseLevel === 'high',
   });
+
+  // Allow guards whose hearing radius overlaps this footstep ring to detect it.
+  alertGuardsToNoise(x, y, maxRadius, 'footstep');
 }
 
 function updatePlayer(dt) {
@@ -2057,7 +2084,7 @@ function generateNoise(x, y, radius, tier, source = 'decoy') {
   }
 
   spawnNoiseRing(x, y, radius, tier, isBounce);
-  alertGuardsToNoise(x, y, radius);
+  alertGuardsToNoise(x, y, radius, source);
   if (isBounce) {
     playDecoySound('bounce', tier);
   } else {
@@ -2065,24 +2092,44 @@ function generateNoise(x, y, radius, tier, source = 'decoy') {
   }
 }
 
-function alertGuardsToNoise(nx, ny, noiseRadius) {
+function canGuardHear(guard, nx, ny, noiseRadius) {
+  const dist = Math.hypot(guard.x - nx, guard.y - ny);
+  return dist <= noiseRadius + guard.hearingRadius;
+}
+
+function alertGuardsToNoise(nx, ny, noiseRadius, source = 'decoy') {
   const s = GAME_CONFIG.tileSize;
   const goalCol = Math.floor(nx / s);
   const goalRow = Math.floor(ny / s);
+  const incomingPriority = NOISE_CONFIG.priorityBySource[source] || 1;
+  const heard = [];
 
   for (const guard of state.guards) {
-    const dist = Math.hypot(guard.x - nx, guard.y - ny);
-    if (dist > noiseRadius) {
+    if (!canGuardHear(guard, nx, ny, noiseRadius)) {
       continue;
     }
 
-    // Do not reset a guard that is already investigating or inspecting this exact spot.
+    const dist = Math.hypot(guard.x - nx, guard.y - ny);
+    const activeInvestigation = guard.mode === 'investigate' || guard.mode === 'inspect';
+
+    // Do not reset a guard that is already investigating/inspecting this exact spot.
     if (
-      (guard.mode === 'investigate' || guard.mode === 'inspect') &&
+      activeInvestigation &&
       guard.investigateTarget &&
       Math.hypot(guard.investigateTarget.x - nx, guard.investigateTarget.y - ny) < 24
     ) {
+      if (source !== 'footstep') {
+        guard.hearingFlash = Math.max(guard.hearingFlash, 0.55);
+      }
       continue;
+    }
+
+    // Quiet/distant footsteps do not override an active decoy investigation.
+    if (activeInvestigation && guard.investigateSource) {
+      const currentPriority = NOISE_CONFIG.priorityBySource[guard.investigateSource] || 1;
+      if (incomingPriority < currentPriority && dist > guard.hearingRadius * 1.15) {
+        continue;
+      }
     }
 
     const startCol = Math.floor(guard.x / s);
@@ -2090,7 +2137,11 @@ function alertGuardsToNoise(nx, ny, noiseRadius) {
     const path = findTilePath(startCol, startRow, goalCol, goalRow);
 
     guard.investigateTarget = { x: nx, y: ny };
+    guard.investigateSource = source;
     guard.alertPulse = 1.0;
+    guard.hearingFlash = 1.0;
+    guard.heardFrom = { x: nx, y: ny };
+    guard.heardLineTimer = source === 'footstep' ? 0.65 : 1.0;
 
     if (path && path.length > 0) {
       guard.mode = 'investigate';
@@ -2103,7 +2154,11 @@ function alertGuardsToNoise(nx, ny, noiseRadius) {
       guard.inspectTimer = GUARD_CONFIG.inspectDuration;
       guard.angle = Math.atan2(ny - guard.y, nx - guard.x);
     }
+
+    heard.push(guard.id);
   }
+
+  return heard;
 }
 
 function updateDecoys(dt) {
@@ -2245,6 +2300,13 @@ function updateDecoys(dt) {
 
 function updateGuard(guard, dt) {
   guard.alertPulse = Math.max(0, guard.alertPulse - dt * 1.4);
+  guard.hearingFlash = Math.max(0, guard.hearingFlash - dt * 1.25);
+  if (guard.heardLineTimer > 0) {
+    guard.heardLineTimer = Math.max(0, guard.heardLineTimer - dt);
+    if (guard.heardLineTimer === 0) {
+      guard.heardFrom = null;
+    }
+  }
 
   // Move along a BFS path during 'investigate' or 'return' modes.
   if (guard.mode === 'investigate' || guard.mode === 'return') {
@@ -2335,6 +2397,7 @@ function updateGuard(guard, dt) {
         Math.floor(homeWp.y / s)
       );
       guard.investigateTarget = null;
+      guard.investigateSource = null;
       if (returnPath && returnPath.length > 0) {
         guard.mode = 'return';
         guard.investigatePath = returnPath;
@@ -2577,6 +2640,20 @@ function renderDecoyAimPreview() {
   ctx.arc(sim.landingX, sim.landingY, noiseRadius, 0, Math.PI * 2);
   ctx.fill();
   ctx.stroke();
+
+  // Preview highlight on any guard whose noise detection radius overlaps this throw.
+  for (const guard of state.guards) {
+    if (canGuardHear(guard, sim.landingX, sim.landingY, noiseRadius)) {
+      ctx.strokeStyle = 'rgba(251, 146, 60, 0.72)';
+      ctx.fillStyle = 'rgba(251, 146, 60, 0.08)';
+      ctx.lineWidth = 1.5;
+      ctx.setLineDash([4, 4]);
+      ctx.beginPath();
+      ctx.arc(guard.x, guard.y, guard.hearingRadius, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+    }
+  }
 
   // Ground shadow projection path along the floor
   if (sim.points.length > 1) {
@@ -2890,6 +2967,46 @@ function renderPlayer() {
   ctx.restore();
 }
 
+function renderGuardHearingRadii() {
+  ctx.save();
+  for (const guard of state.guards) {
+    const flash = guard.hearingFlash;
+    const isActive = guard.mode === 'investigate' || guard.mode === 'inspect';
+
+    // Subtle dashed noise detection radius around each guard (flares on detection).
+    ctx.strokeStyle =
+      flash > 0.02
+        ? `rgba(251, 146, 60, ${(0.18 + flash * 0.68).toFixed(3)})`
+        : isActive
+          ? 'rgba(251, 146, 60, 0.24)'
+          : 'rgba(251, 191, 36, 0.13)';
+    ctx.lineWidth = flash > 0.02 ? 1.6 : 1;
+    ctx.setLineDash([4, 6]);
+    ctx.beginPath();
+    ctx.arc(guard.x, guard.y, guard.hearingRadius, 0, Math.PI * 2);
+    ctx.stroke();
+
+    if (flash > 0.02) {
+      ctx.fillStyle = `rgba(251, 146, 60, ${(flash * 0.08).toFixed(3)})`;
+      ctx.fill();
+    }
+
+    // Dotted acoustic tether line from detected sound epicenter to guard.
+    if (guard.heardFrom && guard.heardLineTimer > 0) {
+      const alpha = Math.min(1, guard.heardLineTimer / 0.85) * 0.65;
+      ctx.strokeStyle = `rgba(251, 146, 60, ${alpha.toFixed(3)})`;
+      ctx.lineWidth = 1.4;
+      ctx.setLineDash([3, 5]);
+      ctx.beginPath();
+      ctx.moveTo(guard.heardFrom.x, guard.heardFrom.y);
+      ctx.lineTo(guard.x, guard.y);
+      ctx.stroke();
+    }
+  }
+  ctx.setLineDash([]);
+  ctx.restore();
+}
+
 function renderGuardCones() {
   ctx.save();
   for (const guard of state.guards) {
@@ -3122,22 +3239,33 @@ function renderHoverInspector() {
     if (Math.hypot(px - guard.x, py - guard.y) <= guard.radius + 6) {
       const modeLabel =
         guard.mode === 'investigate'
-          ? 'Investigating Noise'
+          ? guard.investigateSource === 'footstep'
+            ? 'Investigating Footstep'
+            : 'Investigating Sound'
           : guard.mode === 'inspect'
-            ? 'Inspecting Decoy'
+            ? 'Inspecting Sound'
             : guard.mode === 'return'
               ? 'Returning'
               : guard.mode === 'pause'
                 ? 'Scanning'
                 : 'Patrolling';
+      const hearMeters = (guard.hearingRadius / GAME_CONFIG.tileSize).toFixed(1);
       ctx.save();
+      ctx.strokeStyle = 'rgba(251, 191, 36, 0.55)';
+      ctx.lineWidth = 1.4;
+      ctx.setLineDash([5, 5]);
+      ctx.beginPath();
+      ctx.arc(guard.x, guard.y, guard.hearingRadius, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.setLineDash([]);
+
       ctx.strokeStyle = '#fbbf24';
       ctx.lineWidth = 1.8;
       ctx.beginPath();
       ctx.arc(guard.x, guard.y, guard.radius + 6, 0, Math.PI * 2);
       ctx.stroke();
       ctx.restore();
-      return `Guard: ${guard.label} (${modeLabel})`;
+      return `Guard: ${guard.label} (${modeLabel} | Hear: ${hearMeters}m)`;
     }
   }
 
@@ -3353,6 +3481,7 @@ function render() {
   renderDynamicDetails();
   renderNoiseEvents();
   renderFootstepRipples();
+  renderGuardHearingRadii();
   renderDecoyAimPreview();
   renderGuardCones();
   renderDecoys();
