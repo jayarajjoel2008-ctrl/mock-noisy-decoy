@@ -1100,7 +1100,291 @@ const LEVEL_ACOUSTICS_LAB = {
   ],
 };
 
-const LEVELS = [LEVEL_TRAINING, LEVEL_VAULT_WING, LEVEL_RELAY_COMPLEX, LEVEL_ACOUSTICS_LAB];
+// Stage 05: The Citadel — restricted non-regenerating ammo, retrievable decoys & field caches,
+// 6 faster guard patrols, and 6 synchronized moving blockers (vertical + horizontal)
+const LEVEL_CITADEL = {
+  id: 'stage-05',
+  title: 'STAGE 05  //  THE CITADEL',
+  spawn: { tx: 2.0, ty: 15.5, angle: 0 },
+  vaultDecor: false,
+  noAutoRecharge: true,
+  retrievableDecoys: true,
+  initialCharges: 2,
+  maxDecoyCharges: 4,
+  exitZone: { x: 29, y: 8, w: 2, h: 2, label: 'EXIT' },
+  checkpoints: [
+    { minTileX: 1, tx: 2.0, ty: 15.5, label: 'Entry Staging' },
+    { minTileX: 9.0, tx: 9.8, ty: 8.5, label: 'Citadel Crossing' },
+    { minTileX: 20.8, tx: 21.3, ty: 8.5, label: 'Vault Approach' },
+  ],
+  floors: [
+    { x: 1, y: 1, w: 7, h: 16, type: 'carpet', zone: 'Entry Staging' },
+    { x: 8, y: 1, w: 12, h: 16, type: 'slate', zone: 'Citadel Crossing' },
+    { x: 20, y: 1, w: 6, h: 5, type: 'grate', zone: 'NE Alarm Grate' },
+    { x: 20, y: 6, w: 6, h: 6, type: 'server', zone: 'Vault Approach' },
+    { x: 20, y: 12, w: 6, h: 5, type: 'grate', zone: 'SE Alarm Grate' },
+    { x: 26, y: 1, w: 5, h: 16, type: 'vault', zone: 'The Citadel Exit' },
+  ],
+  walls: [
+    // Perimeter
+    { x: 0, y: 0, w: 32, h: 1 },
+    { x: 0, y: 17, w: 32, h: 1 },
+    { x: 0, y: 1, w: 1, h: 16 },
+    { x: 31, y: 1, w: 1, h: 16 },
+
+    // West low throw-over baffle
+    { x: 4, y: 7, w: 1, h: 4, low: true },
+
+    // Mid crossing anchor pier (flanked by moving blockers l5-b1 & l5-b2)
+    { x: 8, y: 8, w: 1, h: 2 },
+
+    // Center low throw-over courtyard island
+    { x: 13, y: 7, w: 2, h: 4, low: true },
+
+    // East partition (doors at y=2..3, wide shutter window y=7..10, door at y=14..15)
+    { x: 20, y: 1, w: 1, h: 1 },
+    { x: 20, y: 4, w: 1, h: 3 },
+    { x: 20, y: 11, w: 1, h: 3 },
+    { x: 20, y: 16, w: 1, h: 1 },
+  ],
+  doors: [
+    { x: 20, y: 2, w: 1, h: 2, orientation: 'v' },
+    { x: 20, y: 7, w: 1, h: 4, orientation: 'v' },
+    { x: 20, y: 14, w: 1, h: 2, orientation: 'v' },
+  ],
+  gates: [],
+  targets: [],
+  // 6 synchronized moving blockers (4 vertical + 2 horizontal)
+  blockers: [
+    {
+      id: 'l5-b1',
+      axis: 'v',
+      col: 8,
+      w: 1,
+      h: 3,
+      minTileY: 1.0,
+      maxTileY: 5.0,
+      freq: 1.25,
+      phase: 0,
+      label: 'Gate N',
+      tier: 'standard',
+    },
+    {
+      id: 'l5-b2',
+      axis: 'v',
+      col: 8,
+      w: 1,
+      h: 3,
+      minTileY: 11.0,
+      maxTileY: 14.0,
+      freq: 1.35,
+      phase: Math.PI,
+      label: 'Gate S',
+      tier: 'standard',
+    },
+    {
+      id: 'l5-b3',
+      axis: 'h',
+      row: 4,
+      w: 3,
+      h: 1,
+      minTileX: 11.0,
+      maxTileX: 17.0,
+      freq: 1.15,
+      phase: 0,
+      label: 'Sweep N',
+      tier: 'fast',
+    },
+    {
+      id: 'l5-b4',
+      axis: 'h',
+      row: 13,
+      w: 3,
+      h: 1,
+      minTileX: 11.0,
+      maxTileX: 17.0,
+      freq: 1.25,
+      phase: Math.PI,
+      label: 'Sweep S',
+      tier: 'fast',
+    },
+    {
+      id: 'l5-b5',
+      axis: 'v',
+      col: 20,
+      w: 1,
+      h: 2,
+      minTileY: 7.0,
+      maxTileY: 9.0,
+      freq: 1.6,
+      phase: 0,
+      label: 'East Shutter',
+      tier: 'fast',
+    },
+    {
+      id: 'l5-b6',
+      axis: 'v',
+      col: 26,
+      w: 1,
+      h: 3,
+      minTileY: 2.0,
+      maxTileY: 13.0,
+      freq: 1.5,
+      phase: Math.PI * 0.5,
+      label: 'Blast Door',
+      tier: 'fast',
+    },
+  ],
+  // Reusable environmental distraction fixtures stretch scarce decoy charges
+  distractionNodes: [
+    {
+      id: 'l5-bell',
+      type: 'bell',
+      label: 'Alarm Bell',
+      tx: 22.5,
+      ty: 2.5,
+      triggerRadius: 34,
+      noiseRadius: 310,
+      tier: 'high',
+      soundId: 'bell',
+      cooldown: 5.0,
+    },
+    {
+      id: 'l5-steam',
+      type: 'steam',
+      label: 'Steam Valve',
+      tx: 22.5,
+      ty: 14.5,
+      triggerRadius: 34,
+      noiseRadius: 245,
+      tier: 'medium',
+      soundId: 'steam',
+      cooldown: 5.0,
+    },
+  ],
+  // Field decoy caches rewarding bold stealth flanks
+  ammoPickups: [
+    { id: 'l5-pickup-1', tx: 14.5, ty: 2.0, amount: 1, label: 'Spare Decoy' },
+    { id: 'l5-pickup-2', tx: 24.5, ty: 15.5, amount: 1, label: 'Spare Decoy' },
+  ],
+  hidingSpots: [
+    { id: 'l5-w-lockers', type: 'locker', label: 'Staging Lockers', x: 1, y: 1, w: 1, h: 2 },
+    { id: 'l5-w-crates', type: 'crates', label: 'Staging Crates', x: 1, y: 7, w: 2, h: 1 },
+    { id: 'l5-w-shadow', type: 'shadow', label: 'Shadow Alcove', x: 1, y: 15, w: 2, h: 2 },
+    { id: 'l5-m-shadow-nw', type: 'shadow', label: 'Shadow Alcove', x: 11, y: 1, w: 2, h: 1 },
+    { id: 'l5-m-shadow-ne', type: 'shadow', label: 'Shadow Alcove', x: 16, y: 1, w: 2, h: 1 },
+    { id: 'l5-m-shadow-sw', type: 'shadow', label: 'Shadow Alcove', x: 11, y: 16, w: 2, h: 1 },
+    { id: 'l5-m-shadow-se', type: 'shadow', label: 'Shadow Alcove', x: 16, y: 16, w: 2, h: 1 },
+    { id: 'l5-m-planter-n', type: 'foliage', label: 'Planter Cover', x: 9, y: 5, w: 1, h: 1 },
+    { id: 'l5-m-planter-s', type: 'foliage', label: 'Planter Cover', x: 9, y: 12, w: 1, h: 1 },
+    { id: 'l5-e-servers', type: 'server_rack', label: 'Citadel Servers', x: 24, y: 1, w: 2, h: 1 },
+    { id: 'l5-e-shadow-s', type: 'shadow', label: 'Shadow Alcove', x: 21, y: 16, w: 2, h: 1 },
+    { id: 'l5-v-shadow-n', type: 'shadow', label: 'Shadow Alcove', x: 29, y: 1, w: 2, h: 1 },
+    { id: 'l5-v-shadow-s', type: 'shadow', label: 'Shadow Alcove', x: 29, y: 16, w: 2, h: 1 },
+    { id: 'l5-v-planter-n', type: 'foliage', label: 'Planter Cover', x: 29, y: 6, w: 1, h: 1 },
+    { id: 'l5-v-planter-s', type: 'foliage', label: 'Planter Cover', x: 29, y: 11, w: 1, h: 1 },
+  ],
+  // 6 noticeably faster patrols (102-118 px/s, short pauses, sharp hearing)
+  guards: [
+    {
+      id: 'l5-west-n',
+      label: 'Citadel Guard NW',
+      speed: 102,
+      hearingRadius: 64,
+      sensitivity: 'normal',
+      loop: false,
+      startIndex: 0,
+      waypoints: [
+        { tx: 6.0, ty: 2.5, pause: 0.6, lookAngles: [0, Math.PI * 0.5] },
+        { tx: 6.0, ty: 6.5, pause: 0.55, lookAngles: [Math.PI, 0] },
+      ],
+    },
+    {
+      id: 'l5-west-s',
+      label: 'Citadel Guard SW',
+      speed: 104,
+      hearingRadius: 64,
+      sensitivity: 'curious',
+      loop: false,
+      startIndex: 1,
+      waypoints: [
+        { tx: 6.0, ty: 14.5, pause: 0.6, lookAngles: [0, -Math.PI * 0.5] },
+        { tx: 6.0, ty: 10.5, pause: 0.55, lookAngles: [Math.PI, 0] },
+      ],
+    },
+    {
+      id: 'l5-mid-ring',
+      label: 'Crossing Runner',
+      speed: 110,
+      hearingRadius: 68,
+      sensitivity: 'acoustic',
+      loop: true,
+      startIndex: 0,
+      waypoints: [
+        { tx: 10.5, ty: 6.0, pause: 0.5, lookAngles: [0, Math.PI * 0.5] },
+        { tx: 18.0, ty: 6.0, pause: 0.5, lookAngles: [Math.PI * 0.5, 0] },
+        { tx: 18.0, ty: 11.5, pause: 0.5, lookAngles: [Math.PI, -Math.PI * 0.5] },
+        { tx: 10.5, ty: 11.5, pause: 0.5, lookAngles: [-Math.PI * 0.5, Math.PI] },
+      ],
+    },
+    {
+      id: 'l5-east-n',
+      label: 'Vault Watch N',
+      speed: 114,
+      hearingRadius: 74,
+      sensitivity: 'acoustic',
+      loop: false,
+      startIndex: 0,
+      waypoints: [
+        { tx: 21.5, ty: 5.0, pause: 0.55, lookAngles: [Math.PI * 0.5, 0] },
+        { tx: 24.5, ty: 5.0, pause: 0.55, lookAngles: [Math.PI * 0.5, Math.PI] },
+      ],
+    },
+    {
+      id: 'l5-east-s',
+      label: 'Vault Watch S',
+      speed: 112,
+      hearingRadius: 70,
+      sensitivity: 'curious',
+      loop: false,
+      startIndex: 1,
+      waypoints: [
+        { tx: 24.5, ty: 12.0, pause: 0.55, lookAngles: [-Math.PI * 0.5, Math.PI] },
+        { tx: 21.5, ty: 12.0, pause: 0.55, lookAngles: [-Math.PI * 0.5, 0] },
+      ],
+    },
+    {
+      id: 'l5-vault-guard',
+      label: 'Citadel Warden',
+      speed: 118,
+      hearingRadius: 72,
+      sensitivity: 'acoustic',
+      loop: false,
+      startIndex: 0,
+      waypoints: [
+        { tx: 27.8, ty: 3.0, pause: 0.5, lookAngles: [Math.PI * 0.5, Math.PI] },
+        { tx: 27.8, ty: 14.5, pause: 0.5, lookAngles: [-Math.PI * 0.5, Math.PI] },
+      ],
+    },
+  ],
+  stencils: [
+    { text: 'NO REGEN', x: 3.0, y: 2.3 },
+    { text: 'RECOVER DECOYS', x: 3.0, y: 3.1 },
+    { text: 'SPARE', x: 14.5, y: 3.0 },
+    { text: 'BELL', x: 22.5, y: 1.55 },
+    { text: 'STEAM', x: 22.5, y: 15.65 },
+    { text: 'EXIT', x: 29.0, y: 6.2 },
+  ],
+  lights: [
+    { x: 180, y: 360, radius: 240, color: '148, 197, 255', alpha: 0.08 },
+    { x: 560, y: 360, radius: 300, color: '248, 113, 113', alpha: 0.08 },
+    { x: 920, y: 110, radius: 170, color: '253, 224, 71', alpha: 0.1 },
+    { x: 920, y: 580, radius: 170, color: '103, 232, 249', alpha: 0.09 },
+    { x: 1170, y: 360, radius: 210, color: '52, 211, 153', alpha: 0.1 },
+  ],
+};
+
+const LEVELS = [LEVEL_TRAINING, LEVEL_VAULT_WING, LEVEL_RELAY_COMPLEX, LEVEL_ACOUSTICS_LAB, LEVEL_CITADEL];
 let currentLevelIndex = 0;
 let MAP = LEVELS[0];
 let GUARD_ROUTES = MAP.guards;
@@ -1296,6 +1580,7 @@ const state = {
   targets: [],
   distractionNodes: [],
   steamClouds: [],
+  ammoPickups: [],
   checkpointIndex: 0,
   sightExposure: 0,
   spottedTimer: 0,
@@ -1466,6 +1751,26 @@ function createDistractionNodes() {
   }));
 }
 
+function createAmmoPickups() {
+  const s = GAME_CONFIG.tileSize;
+  return (MAP.ammoPickups || []).map((p) => ({
+    id: p.id,
+    label: p.label || 'Spare Decoy',
+    amount: p.amount || 1,
+    x: p.tx * s,
+    y: p.ty * s,
+    collected: false,
+  }));
+}
+
+function getMaxDecoyCharges() {
+  return MAP.maxDecoyCharges || DECOY_CONFIG.maxCharges;
+}
+
+function getInitialDecoyCharges() {
+  return MAP.initialCharges !== undefined ? MAP.initialCharges : getMaxDecoyCharges();
+}
+
 function getDynamicBarrierRects() {
   const rects = [];
   for (const b of state.blockers) {
@@ -1499,10 +1804,11 @@ function respawnAtCheckpoint() {
   state.player.moving = false;
   state.sightExposure = 0;
   state.spottedTimer = 0;
-  state.decoyAmmo.charges = DECOY_CONFIG.maxCharges;
+  state.decoyAmmo.charges = getInitialDecoyCharges();
   state.decoyAmmo.rechargeTimer = 0;
   state.decoyAmmo.cooldown = 0;
   state.decoyAmmo.charging = false;
+  state.ammoPickups = createAmmoPickups();
   state.decoys = [];
   state.noiseEvents = [];
   state.ripples = [];
@@ -1563,8 +1869,10 @@ function loadLevel(index) {
     showBanner('STAGE 02: Vault Wing', '#7dd3fc', 2.0);
   } else if (currentLevelIndex === 2) {
     showBanner('STAGE 03: Relay Complex — [Q] Whisper / Chime / Claxon', '#fb7185', 3.0);
-  } else {
+  } else if (currentLevelIndex === 3) {
     showBanner('STAGE 04: Acoustics Lab — Timed Switches & Sound Fixtures', '#c084fc', 3.2);
+  } else {
+    showBanner('STAGE 05: The Citadel — 2 Decoys, No Regen, Recover & Collect!', '#f87171', 3.4);
   }
 
   buildStaticLayer();
@@ -2463,6 +2771,10 @@ function bindEvents() {
     }
     if (!event.repeat && event.code === 'Digit4') {
       loadLevel(3);
+      return;
+    }
+    if (!event.repeat && event.code === 'Digit5') {
+      loadLevel(4);
       return;
     }
     if (!event.repeat && event.code === 'KeyQ') {
@@ -3409,6 +3721,7 @@ function throwDecoy(rawTargetX, rawTargetY) {
     trail: [{ x: origin.startX, y: origin.startY, z: DECOY_CONFIG.startHeight }],
     strengthId: strength.id,
     strength,
+    costSpent: strength.cost,
     noiseTier: 'medium',
     noiseRadius: computeDecoyNoiseRadius('medium', strength),
   });
@@ -3727,7 +4040,8 @@ function updateDecoys(dt) {
       ammo.chargeDir = 1;
     }
   }
-  if (ammo.charges < DECOY_CONFIG.maxCharges) {
+  const maxCharges = getMaxDecoyCharges();
+  if (!MAP.noAutoRecharge && ammo.charges < maxCharges) {
     const rechargeTime = MAP.decoyRechargeTime || DECOY_CONFIG.rechargeTime;
     ammo.rechargeTimer += dt;
     if (ammo.rechargeTimer >= rechargeTime) {
@@ -3854,6 +4168,20 @@ function updateDecoys(dt) {
       decoy.trail.shift();
     }
 
+    if (decoy.phase === 'spent') {
+      // Player walks over spent decoy to retrieve it back into inventory.
+      const pDist = Math.hypot(state.player.x - decoy.x, state.player.y - decoy.y);
+      if (pDist <= state.player.radius + DECOY_CONFIG.radius + 12) {
+        const gain = decoy.costSpent || 1;
+        state.decoyAmmo.charges = Math.min(maxCharges, state.decoyAmmo.charges + gain);
+        spawnContactFlash(decoy.x, decoy.y, '94, 234, 212', 18);
+        playDecoySound('throw', 'low');
+        showBanner(`RECOVERED +${gain} DECOY`, '#5eead4', 1.2);
+        state.decoys.splice(i, 1);
+      }
+      continue;
+    }
+
     // Active distraction lure emitting follow-up acoustic rings at landing position.
     decoy.activeTimer += dt;
     decoy.pulseTimer += dt;
@@ -3870,7 +4198,11 @@ function updateDecoys(dt) {
     }
 
     if (decoy.activeTimer >= DECOY_CONFIG.activeDuration) {
-      state.decoys.splice(i, 1);
+      if (MAP.retrievableDecoys) {
+        decoy.phase = 'spent';
+      } else {
+        state.decoys.splice(i, 1);
+      }
     }
   }
 
@@ -4368,6 +4700,22 @@ function updateDynamicLevelElements(dt) {
     }
   }
 
+  // Collect spare field decoy pickups when walked over.
+  const maxCharges = getMaxDecoyCharges();
+  for (const pickup of state.ammoPickups) {
+    if (pickup.collected) continue;
+    const dist = Math.hypot(state.player.x - pickup.x, state.player.y - pickup.y);
+    if (dist <= state.player.radius + 14) {
+      if (state.decoyAmmo.charges < maxCharges) {
+        pickup.collected = true;
+        state.decoyAmmo.charges = Math.min(maxCharges, state.decoyAmmo.charges + pickup.amount);
+        spawnContactFlash(pickup.x, pickup.y, '52, 211, 153', 24);
+        playDecoySound('land', 'low');
+        showBanner(`COLLECTED +${pickup.amount} SPARE DECOY`, '#34d399', 1.6);
+      }
+    }
+  }
+
   // Update soft room checkpoint when progressing eastward.
   const cps = MAP.checkpoints || [];
   const playerTileX = state.player.x / GAME_CONFIG.tileSize;
@@ -4399,7 +4747,9 @@ function updateDynamicLevelElements(dt) {
             ? 'STAGE 02 COMPLETE  —  Press Enter or 3 for Stage 03'
             : currentLevelIndex === 2
               ? 'STAGE 03 COMPLETE  —  Press Enter or 4 for Stage 04'
-              : 'STAGE 04 COMPLETE  —  All Stages Clear! Press Enter or 1 to Replay';
+              : currentLevelIndex === 3
+                ? 'STAGE 04 COMPLETE  —  Press Enter or 5 for Stage 05'
+                : 'CITADEL CLEARED!  —  Press Enter or 1 to Replay Campaign';
       showBanner(nextMsg, '#34d399', 999);
       playDecoySound('land', 'high');
     }
@@ -4777,12 +5127,24 @@ function renderDecoys() {
     ctx.ellipse(decoy.x + 1.5, decoy.y + 2, 5.5, 4, 0, 0, Math.PI * 2);
     ctx.fill();
 
-    // Fade out gently in final 0.5s of active duration
-    if (decoy.phase === 'active') {
+    // Fade out gently in final 0.5s of active duration (unless retrievable)
+    if (decoy.phase === 'active' && !MAP.retrievableDecoys) {
       const remaining = DECOY_CONFIG.activeDuration - decoy.activeTimer;
       if (remaining < 0.5) {
         ctx.globalAlpha = Math.max(0, remaining / 0.5);
       }
+    }
+
+    // Pulsing teal pickup halo for spent retrievable decoys
+    if (decoy.phase === 'spent') {
+      const rPulse = (Math.sin(state.elapsed * 4.5) + 1) / 2;
+      ctx.strokeStyle = `rgba(94, 234, 212, ${(0.45 + rPulse * 0.4).toFixed(3)})`;
+      ctx.lineWidth = 1.4;
+      ctx.setLineDash([4, 4]);
+      ctx.beginPath();
+      ctx.arc(decoy.x, decoy.y, 11 + rPulse * 4, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.setLineDash([]);
     }
 
     // Elevated decoy puck body (wind-up brass noise chime)
@@ -5123,6 +5485,39 @@ function renderSteamClouds() {
     ctx.beginPath();
     ctx.arc(c.x, c.y, r, 0, Math.PI * 2);
     ctx.fill();
+  }
+  ctx.restore();
+}
+
+function renderAmmoPickups() {
+  if (state.ammoPickups.length === 0) {
+    return;
+  }
+  const pulse = (Math.sin(state.elapsed * 3.8) + 1) / 2;
+  ctx.save();
+  for (const p of state.ammoPickups) {
+    if (p.collected) continue;
+    ctx.strokeStyle = `rgba(52, 211, 153, ${(0.42 + pulse * 0.4).toFixed(3)})`;
+    ctx.fillStyle = 'rgba(16, 185, 129, 0.14)';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.arc(p.x, p.y, 12 + pulse * 3, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.fillStyle = '#0f172a';
+    ctx.strokeStyle = '#fbbf24';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.arc(p.x, p.y, 6, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.fillStyle = '#6ee7b7';
+    ctx.font = '700 9px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'top';
+    ctx.fillText(`+${p.amount}`, p.x, p.y + 13);
   }
   ctx.restore();
 }
@@ -5684,7 +6079,7 @@ function renderBezelHud(hoverText) {
   // Top outer wall bezel: stage title & compact environment legend
   ctx.textAlign = 'left';
   ctx.fillStyle = '#e2e8f0';
-  ctx.fillText(`${MAP.title}   [1-4: Stage  Q: Noise  R: Reset]`, 20, 15);
+  ctx.fillText(`${MAP.title}   [1-5: Stage  Q: Noise  R: Reset]`, 20, 15);
 
   const legend = [
     { label: 'WALL', color: '#253247' },
@@ -5738,24 +6133,27 @@ function renderBezelHud(hoverText) {
   const fpsW = ctx.measureText(fpsLabel).width;
 
   // Compact decoy charge pips beside FPS
+  const maxCharges = getMaxDecoyCharges();
   const pipsRight = width - 20 - fpsW;
   const pipGap = 11;
-  const pipsStartX = pipsRight - DECOY_CONFIG.maxCharges * pipGap - 6;
-  for (let i = 0; i < DECOY_CONFIG.maxCharges; i += 1) {
+  const pipsStartX = pipsRight - maxCharges * pipGap - 6;
+  for (let i = 0; i < maxCharges; i += 1) {
     const cx = pipsStartX + i * pipGap + 4;
     const cy = height - 20;
     const filled = i < state.decoyAmmo.charges;
     ctx.beginPath();
     ctx.arc(cx, cy, 3.6, 0, Math.PI * 2);
     if (filled) {
-      ctx.fillStyle = '#fbbf24';
+      ctx.fillStyle = state.decoyAmmo.charges === 1 && MAP.noAutoRecharge ? '#fb7185' : '#fbbf24';
       ctx.fill();
     } else {
-      ctx.strokeStyle = 'rgba(148, 163, 184, 0.45)';
+      ctx.strokeStyle = MAP.noAutoRecharge
+        ? 'rgba(248, 113, 113, 0.45)'
+        : 'rgba(148, 163, 184, 0.45)';
       ctx.lineWidth = 1.2;
       ctx.stroke();
       // Subtle radial fill cue on the currently recharging pip
-      if (i === state.decoyAmmo.charges && state.decoyAmmo.rechargeTimer > 0) {
+      if (!MAP.noAutoRecharge && i === state.decoyAmmo.charges && state.decoyAmmo.rechargeTimer > 0) {
         const frac = state.decoyAmmo.rechargeTimer / (MAP.decoyRechargeTime || DECOY_CONFIG.rechargeTime);
         ctx.strokeStyle = '#f59e0b';
         ctx.beginPath();
@@ -5766,7 +6164,8 @@ function renderBezelHud(hoverText) {
   }
 
   const st = getActiveNoiseStrength();
-  const decoyPrefix = `  |  [Q] ${st.label}${st.cost > 1 ? `(${st.cost}x)` : ''} `;
+  const noRegenTag = MAP.noAutoRecharge ? ' [NO REGEN]' : '';
+  const decoyPrefix = `  |  [Q] ${st.label}${st.cost > 1 ? `(${st.cost}x)` : ''}${noRegenTag} `;
   ctx.fillStyle = st.colorHex;
   ctx.fillText(decoyPrefix, pipsStartX - 2, height - 20);
   const decoyPrefixW = ctx.measureText(decoyPrefix).width;
@@ -5848,6 +6247,7 @@ function render() {
   renderDynamicDetails();
   renderTargets();
   renderDistractionNodes();
+  renderAmmoPickups();
   renderNoiseEvents();
   renderFootstepRipples();
   renderGuardHearingRadii();
