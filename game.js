@@ -54,18 +54,18 @@ const DECOY_CONFIG = {
   maxCharges: 3,
   rechargeTime: 5.0,
   throwCooldown: 0.45,
-  maxThrowRange: 280,
+  maxThrowRange: 360,
   minThrowRange: 32,
-  defaultKeyDist: 180,
+  defaultKeyDist: 160,
   throwSpeed: 480,
   startHeight: 12,
   minArcLift: 16,
-  maxArcLift: 54,
+  maxArcLift: 64,
   minFlightTime: 0.18,
-  maxFlightTime: 0.6,
+  maxFlightTime: 0.72,
   chargeSpeed: 280,
   simStep: 1 / 120,
-  trailLength: 14,
+  trailLength: 16,
   radius: 5,
   restitution: 0.48,
   hopVelocity: 92,
@@ -76,11 +76,51 @@ const DECOY_CONFIG = {
   wallBounceNoise: 55,
   // Paired with guard.hearingRadius (56px) for exact circle-overlap detection.
   noiseRadiusByTier: {
-    low: 105,    // Carpet: 105 + 56 = 161px total reach
-    medium: 175, // Standard: 175 + 56 = 231px total reach
-    high: 255,   // Metal grate: 255 + 56 = 311px total reach
+    low: 105,    // Carpet base
+    medium: 175, // Standard base
+    high: 255,   // Metal grate base
   },
 };
+
+// Selectable decoy noise strengths (cycle with Q or mouse wheel).
+const NOISE_STRENGTHS = [
+  {
+    id: 'whisper',
+    label: 'WHISPER',
+    shortLabel: 'SHORT',
+    cost: 1,
+    maxThrowRange: 140, // 3.5m precision short lure
+    defaultKeyDist: 108,
+    radiusMultiplier: 0.55,
+    colorHex: '#7dd3fc',
+    colorRgb: '125, 211, 252',
+    landLabel: 'WHISPER',
+  },
+  {
+    id: 'chime',
+    label: 'CHIME',
+    shortLabel: 'MED',
+    cost: 1,
+    maxThrowRange: 260, // 6.5m balanced corner throw
+    defaultKeyDist: 180,
+    radiusMultiplier: 1.0,
+    colorHex: '#fbbf24',
+    colorRgb: '251, 191, 36',
+    landLabel: null, // Uses floor acoustic label (SOFT THUD / CLANG / LOUD CLANG)
+  },
+  {
+    id: 'claxon',
+    label: 'CLAXON',
+    shortLabel: 'LONG',
+    cost: 2,
+    maxThrowRange: 360, // 9.0m long-distance multi-guard pull
+    defaultKeyDist: 280,
+    radiusMultiplier: 1.55,
+    colorHex: '#fb7185',
+    colorRgb: '251, 113, 133',
+    landLabel: 'CLAXON BLAST!',
+  },
+];
 
 const FLOOR_TYPES = {
   carpet: {
@@ -485,7 +525,211 @@ const LEVEL_VAULT_WING = {
   ],
 };
 
-const LEVELS = [LEVEL_TRAINING, LEVEL_VAULT_WING];
+// Stage 03: Relay Complex — 6 guards, strategic distractions, short & long throw lanes
+const LEVEL_RELAY_COMPLEX = {
+  id: 'stage-03',
+  title: 'STAGE 03  //  RELAY COMPLEX',
+  spawn: { tx: 2.5, ty: 13.5, angle: 0 },
+  vaultDecor: false,
+  exitZone: { x: 29, y: 8, w: 2, h: 2, label: 'EXIT' },
+  checkpoints: [
+    { minTileX: 1, tx: 2.5, ty: 13.5, label: 'West Entry' },
+    { minTileX: 8.5, tx: 9.5, ty: 8.5, label: 'Relay Hall' },
+    { minTileX: 20.5, tx: 21.5, ty: 8.5, label: 'East Sector' },
+  ],
+  floors: [
+    { x: 1, y: 1, w: 7, h: 16, type: 'carpet', zone: 'West Quiet Zone' },
+    { x: 8, y: 1, w: 12, h: 4, type: 'corridor', zone: 'North Long Lane' },
+    { x: 8, y: 5, w: 12, h: 8, type: 'slate', zone: 'Central Atrium' },
+    { x: 8, y: 13, w: 12, h: 4, type: 'concrete', zone: 'South Quiet Flank' },
+    { x: 20, y: 1, w: 7, h: 5, type: 'grate', zone: 'NE Grate Amplifier' },
+    { x: 20, y: 6, w: 7, h: 6, type: 'server', zone: 'East Guard Floor' },
+    { x: 20, y: 12, w: 7, h: 5, type: 'grate', zone: 'SE Grate Lure Pit' },
+    { x: 27, y: 1, w: 4, h: 16, type: 'vault', zone: 'Extraction Vault' },
+  ],
+  walls: [
+    // Perimeter
+    { x: 0, y: 0, w: 32, h: 1 },
+    { x: 0, y: 17, w: 32, h: 1 },
+    { x: 0, y: 1, w: 1, h: 16 },
+    { x: 31, y: 1, w: 1, h: 16 },
+
+    // West / Center partition (doors at y=2..3, 8..9, 14..15)
+    { x: 8, y: 1, w: 1, h: 1 },
+    { x: 8, y: 4, w: 1, h: 4 },
+    { x: 8, y: 10, w: 1, h: 4 },
+    { x: 8, y: 16, w: 1, h: 1 },
+
+    // West low baffle wall for short Whisper throw-over lures
+    { x: 4, y: 6, w: 1, h: 5, low: true },
+
+    // Center sightline dividers & low courtyard throw-over island
+    { x: 11, y: 4, w: 4, h: 1 },
+    { x: 13, y: 7, w: 2, h: 4, low: true },
+    { x: 11, y: 13, w: 4, h: 1 },
+
+    // Center / East partition (doors at y=2..3, 8..9, 14..15)
+    { x: 20, y: 1, w: 1, h: 1 },
+    { x: 20, y: 4, w: 1, h: 4 },
+    { x: 20, y: 10, w: 1, h: 4 },
+    { x: 20, y: 16, w: 1, h: 1 },
+
+    // Extraction Vault partition (locked Vault Gate at y=8..9)
+    { x: 27, y: 1, w: 1, h: 7 },
+    { x: 27, y: 10, w: 1, h: 7 },
+  ],
+  doors: [
+    { x: 8, y: 2, w: 1, h: 2, orientation: 'v' },
+    { x: 8, y: 8, w: 1, h: 2, orientation: 'v' },
+    { x: 8, y: 14, w: 1, h: 2, orientation: 'v' },
+    { x: 20, y: 2, w: 1, h: 2, orientation: 'v' },
+    { x: 20, y: 8, w: 1, h: 2, orientation: 'v' },
+    { x: 20, y: 14, w: 1, h: 2, orientation: 'v' },
+    { x: 27, y: 8, w: 1, h: 2, orientation: 'v' },
+  ],
+  gates: [
+    {
+      id: 'gate-l3-exit',
+      x: 27,
+      y: 8,
+      w: 1,
+      h: 2,
+      targetId: 'target-l3-relay',
+      label: 'Vault Gate',
+    },
+  ],
+  targets: [
+    // Hit via long Claxon throw from North Lane (or sneak into NE Grate) to unlock Vault Gate
+    {
+      id: 'target-l3-relay',
+      tx: 23.5,
+      ty: 3.0,
+      radius: 26,
+      gateId: 'gate-l3-exit',
+      label: 'Relay Node',
+    },
+  ],
+  blockers: [],
+  hidingSpots: [
+    // West Wing
+    { id: 'l3-w-lockers', type: 'locker', label: 'West Lockers', x: 1, y: 1, w: 1, h: 2 },
+    { id: 'l3-w-crates', type: 'crates', label: 'West Crates', x: 1, y: 6, w: 2, h: 1 },
+    { id: 'l3-w-shadow-n', type: 'shadow', label: 'Shadow Alcove', x: 6, y: 1, w: 2, h: 1 },
+    { id: 'l3-w-shadow-s', type: 'shadow', label: 'Shadow Alcove', x: 1, y: 15, w: 2, h: 2 },
+
+    // Central Wing
+    { id: 'l3-m-planter-nw', type: 'foliage', label: 'Planter Cover', x: 9, y: 5, w: 1, h: 1 },
+    { id: 'l3-m-planter-sw', type: 'foliage', label: 'Planter Cover', x: 9, y: 12, w: 1, h: 1 },
+    { id: 'l3-m-shadow-n', type: 'shadow', label: 'Shadow Alcove', x: 16, y: 1, w: 2, h: 1 },
+    { id: 'l3-m-shadow-s', type: 'shadow', label: 'Shadow Alcove', x: 16, y: 16, w: 2, h: 1 },
+    { id: 'l3-m-crates', type: 'crates', label: 'Relay Crates', x: 18, y: 5, w: 1, h: 1 },
+    { id: 'l3-m-planter-se', type: 'foliage', label: 'Planter Cover', x: 18, y: 12, w: 1, h: 1 },
+
+    // East Wing
+    { id: 'l3-e-servers', type: 'server_rack', label: 'Server Rack Bay', x: 25, y: 1, w: 2, h: 1 },
+    { id: 'l3-e-shadow-nw', type: 'shadow', label: 'Shadow Alcove', x: 21, y: 6, w: 2, h: 1 },
+    { id: 'l3-e-shadow-sw', type: 'shadow', label: 'Shadow Alcove', x: 21, y: 11, w: 2, h: 1 },
+    { id: 'l3-e-lockers', type: 'locker', label: 'Security Lockers', x: 25, y: 16, w: 2, h: 1 },
+
+    // Extraction Vault
+    { id: 'l3-v-shadow-n', type: 'shadow', label: 'Shadow Alcove', x: 29, y: 1, w: 2, h: 1 },
+    { id: 'l3-v-shadow-s', type: 'shadow', label: 'Shadow Alcove', x: 29, y: 16, w: 2, h: 1 },
+  ],
+  guards: [
+    // West flank guard (peel with a short Whisper lure)
+    {
+      id: 'l3-west',
+      label: 'West Patrol',
+      speed: 74,
+      loop: false,
+      startIndex: 0,
+      waypoints: [
+        { tx: 6.5, ty: 4.0, pause: 1.0, lookAngles: [Math.PI * 0.5, 0] },
+        { tx: 6.5, ty: 13.0, pause: 1.0, lookAngles: [-Math.PI * 0.5, Math.PI] },
+      ],
+    },
+    // North long-throw lane watcher
+    {
+      id: 'l3-mid-north',
+      label: 'North Lane Watch',
+      speed: 76,
+      loop: false,
+      startIndex: 0,
+      waypoints: [
+        { tx: 11.5, ty: 2.5, pause: 0.9, lookAngles: [0, Math.PI] },
+        { tx: 18.5, ty: 2.5, pause: 1.0, lookAngles: [0, Math.PI * 0.5] },
+      ],
+    },
+    // Central courtyard ring guard around the low island
+    {
+      id: 'l3-mid-center',
+      label: 'Courtyard Ring',
+      speed: 78,
+      loop: true,
+      startIndex: 0,
+      waypoints: [
+        { tx: 11.5, ty: 6.0, pause: 0.8, lookAngles: [0, Math.PI * 0.5] },
+        { tx: 17.5, ty: 6.0, pause: 0.8, lookAngles: [Math.PI * 0.5, 0] },
+        { tx: 17.5, ty: 11.5, pause: 0.8, lookAngles: [Math.PI, -Math.PI * 0.5] },
+        { tx: 11.5, ty: 11.5, pause: 0.8, lookAngles: [-Math.PI * 0.5, Math.PI] },
+      ],
+    },
+    // South quiet-flank guard
+    {
+      id: 'l3-mid-south',
+      label: 'South Flank Watch',
+      speed: 74,
+      loop: false,
+      startIndex: 1,
+      waypoints: [
+        { tx: 10.5, ty: 14.5, pause: 1.0, lookAngles: [Math.PI, -Math.PI * 0.25] },
+        { tx: 18.5, ty: 14.5, pause: 1.0, lookAngles: [0, -Math.PI * 0.5] },
+      ],
+    },
+    // Interlocking East Vault Gate pair (draw away with loud NE/SE grate distraction!)
+    {
+      id: 'l3-east-north',
+      label: 'Vault Guard N',
+      speed: 82,
+      loop: false,
+      startIndex: 0,
+      waypoints: [
+        { tx: 22.5, ty: 7.5, pause: 0.85, lookAngles: [Math.PI, Math.PI * 0.5] },
+        { tx: 25.5, ty: 7.5, pause: 0.85, lookAngles: [0, Math.PI * 0.65] },
+      ],
+    },
+    {
+      id: 'l3-east-south',
+      label: 'Vault Guard S',
+      speed: 84,
+      loop: false,
+      startIndex: 1,
+      waypoints: [
+        { tx: 25.5, ty: 10.5, pause: 0.85, lookAngles: [0, -Math.PI * 0.65] },
+        { tx: 22.5, ty: 10.5, pause: 0.85, lookAngles: [Math.PI, -Math.PI * 0.5] },
+      ],
+    },
+  ],
+  stencils: [
+    { text: 'SHORT LURE', x: 3.0, y: 8.5 },
+    { text: 'Q: NOISE LEVEL', x: 4.5, y: 2.3 },
+    { text: 'LONG THROW ->', x: 14.0, y: 2.1 },
+    { text: 'RELAY NODE', x: 23.5, y: 4.5 },
+    { text: 'AMPLIFIER', x: 23.5, y: 14.6 },
+    { text: 'VAULT', x: 29.0, y: 5.5 },
+  ],
+  lights: [
+    { x: 180, y: 360, radius: 260, color: '148, 197, 255', alpha: 0.08 },
+    { x: 560, y: 120, radius: 240, color: '125, 211, 252', alpha: 0.08 },
+    { x: 580, y: 360, radius: 300, color: '186, 230, 253', alpha: 0.08 },
+    { x: 940, y: 120, radius: 210, color: '251, 113, 133', alpha: 0.1 },
+    { x: 940, y: 360, radius: 210, color: '245, 158, 11', alpha: 0.09 },
+    { x: 940, y: 580, radius: 210, color: '251, 113, 133', alpha: 0.08 },
+    { x: 1180, y: 360, radius: 190, color: '52, 211, 153', alpha: 0.1 },
+  ],
+};
+
+const LEVELS = [LEVEL_TRAINING, LEVEL_VAULT_WING, LEVEL_RELAY_COMPLEX];
 let currentLevelIndex = 0;
 let MAP = LEVELS[0];
 let GUARD_ROUTES = MAP.guards;
@@ -650,6 +894,7 @@ const state = {
     charges: DECOY_CONFIG.maxCharges,
     rechargeTimer: 0,
     cooldown: 0,
+    strengthIndex: 1, // Default: CHIME
     charging: false,
     chargeKey: null,
     chargeTime: 0,
@@ -845,6 +1090,30 @@ function respawnAtCheckpoint() {
   }
 }
 
+function getActiveNoiseStrength() {
+  return NOISE_STRENGTHS[state.decoyAmmo.strengthIndex] || NOISE_STRENGTHS[1];
+}
+
+function cycleNoiseStrength(delta = 1) {
+  const n = NOISE_STRENGTHS.length;
+  state.decoyAmmo.strengthIndex = (state.decoyAmmo.strengthIndex + delta + n) % n;
+  const st = getActiveNoiseStrength();
+  const maxR = st.maxThrowRange;
+  if (state.decoyAmmo.chargeDist > maxR) {
+    state.decoyAmmo.chargeDist = maxR;
+  }
+  showBanner(
+    `NOISE: ${st.label}  (${st.shortLabel} ${(maxR / GAME_CONFIG.tileSize).toFixed(1)}m | Cost: ${st.cost})`,
+    st.colorHex,
+    1.5
+  );
+}
+
+function computeDecoyNoiseRadius(tier, strength = getActiveNoiseStrength()) {
+  const base = DECOY_CONFIG.noiseRadiusByTier[tier] || DECOY_CONFIG.noiseRadiusByTier.medium;
+  return Math.round(base * strength.radiusMultiplier);
+}
+
 function loadLevel(index) {
   currentLevelIndex = ((index % LEVELS.length) + LEVELS.length) % LEVELS.length;
   MAP = LEVELS[currentLevelIndex];
@@ -864,8 +1133,10 @@ function loadLevel(index) {
 
   if (currentLevelIndex === 0) {
     showBanner('STAGE 01: Hit Target With Decoy', '#fbbf24', 2.6);
-  } else {
+  } else if (currentLevelIndex === 1) {
     showBanner('STAGE 02: Vault Wing', '#7dd3fc', 2.0);
+  } else {
+    showBanner('STAGE 03: Relay Complex — [Q] Whisper / Chime / Claxon', '#fb7185', 3.0);
   }
 
   buildStaticLayer();
@@ -1733,6 +2004,14 @@ function bindEvents() {
       loadLevel(1);
       return;
     }
+    if (!event.repeat && event.code === 'Digit3') {
+      loadLevel(2);
+      return;
+    }
+    if (!event.repeat && event.code === 'KeyQ') {
+      cycleNoiseStrength(1);
+      return;
+    }
     if (!event.repeat && event.code === 'Enter' && state.levelComplete) {
       loadLevel((currentLevelIndex + 1) % LEVELS.length);
       return;
@@ -1768,6 +2047,15 @@ function bindEvents() {
   });
 
   canvas.addEventListener('pointermove', updatePointerPosition);
+
+  canvas.addEventListener(
+    'wheel',
+    (event) => {
+      event.preventDefault();
+      cycleNoiseStrength(event.deltaY > 0 ? 1 : -1);
+    },
+    { passive: false }
+  );
 
   canvas.addEventListener('pointerdown', (event) => {
     if (event.button !== 0) {
@@ -2454,16 +2742,17 @@ function stepBallisticBody(body, dt) {
   return { bounced, landed, bounceObject };
 }
 
-function getThrowOriginAndTarget(rawX, rawY) {
+function getThrowOriginAndTarget(rawX, rawY, strength = getActiveNoiseStrength()) {
   const p = state.player;
   const dx = rawX - p.x;
   const dy = rawY - p.y;
   const rawDist = Math.hypot(dx, dy);
+  const maxRange = strength.maxThrowRange;
   const clampedDist = Math.min(
-    DECOY_CONFIG.maxThrowRange,
+    maxRange,
     Math.max(DECOY_CONFIG.minThrowRange, rawDist)
   );
-  const clamped = rawDist > DECOY_CONFIG.maxThrowRange + 1;
+  const clamped = rawDist > maxRange + 1;
   const angle = rawDist > 1e-4 ? Math.atan2(dy, dx) : p.angle;
 
   const handOffset = p.radius + 2;
@@ -2483,6 +2772,7 @@ function getThrowOriginAndTarget(rawX, rawY) {
     angle,
     dist: clampedDist,
     clamped,
+    strength,
   };
 }
 
@@ -2574,7 +2864,11 @@ function getActiveAimRawTarget() {
 
 function beginDecoyCharge(code) {
   const ammo = state.decoyAmmo;
-  if (ammo.charging || ammo.charges <= 0 || ammo.cooldown > 0) {
+  const strength = getActiveNoiseStrength();
+  if (ammo.charging || ammo.charges < strength.cost || ammo.cooldown > 0) {
+    if (ammo.charges < strength.cost && ammo.cooldown <= 0) {
+      showBanner(`NEED ${strength.cost} CHARGES FOR ${strength.label}`, '#fb7185', 1.2);
+    }
     return;
   }
   ammo.charging = true;
@@ -2589,6 +2883,7 @@ function releaseDecoyCharge() {
   if (!ammo.charging) {
     return false;
   }
+  const strength = getActiveNoiseStrength();
   const wasQuickTap = ammo.chargeTime < 0.15;
   const chargeDist = ammo.chargeDist;
   ammo.charging = false;
@@ -2600,8 +2895,8 @@ function releaseDecoyCharge() {
     }
     const p = state.player;
     return throwDecoy(
-      p.x + Math.cos(p.angle) * DECOY_CONFIG.defaultKeyDist,
-      p.y + Math.sin(p.angle) * DECOY_CONFIG.defaultKeyDist
+      p.x + Math.cos(p.angle) * strength.defaultKeyDist,
+      p.y + Math.sin(p.angle) * strength.defaultKeyDist
     );
   }
 
@@ -2614,12 +2909,17 @@ function releaseDecoyCharge() {
 
 function throwDecoy(rawTargetX, rawTargetY) {
   const ammo = state.decoyAmmo;
-  if (ammo.charges <= 0 || ammo.cooldown > 0) {
+  const strength = getActiveNoiseStrength();
+  if (ammo.cooldown > 0) {
+    return false;
+  }
+  if (ammo.charges < strength.cost) {
+    showBanner(`NEED ${strength.cost} CHARGES FOR ${strength.label}`, '#fb7185', 1.2);
     return false;
   }
 
   const p = state.player;
-  const origin = getThrowOriginAndTarget(rawTargetX, rawTargetY);
+  const origin = getThrowOriginAndTarget(rawTargetX, rawTargetY, strength);
   const params = createBallisticParams(
     origin.startX,
     origin.startY,
@@ -2627,7 +2927,7 @@ function throwDecoy(rawTargetX, rawTargetY) {
     origin.targetY
   );
 
-  ammo.charges -= 1;
+  ammo.charges -= strength.cost;
   ammo.cooldown = DECOY_CONFIG.throwCooldown;
 
   // Turn player toward throw direction for snappy feel.
@@ -2650,8 +2950,10 @@ function throwDecoy(rawTargetX, rawTargetY) {
     pulseTimer: 0,
     pulsesLeft: DECOY_CONFIG.pulseCount,
     trail: [{ x: origin.startX, y: origin.startY, z: DECOY_CONFIG.startHeight }],
+    strengthId: strength.id,
+    strength,
     noiseTier: 'medium',
-    noiseRadius: DECOY_CONFIG.noiseRadiusByTier.medium,
+    noiseRadius: computeDecoyNoiseRadius('medium', strength),
   });
 
   playDecoySound('throw', 'medium');
@@ -2788,16 +3090,18 @@ function findTilePath(startCol, startRow, rawGoalCol, rawGoalRow) {
   return path;
 }
 
-function generateNoise(x, y, radius, tier, source = 'decoy') {
+function generateNoise(x, y, radius, tier, source = 'decoy', customLabel = null) {
   const isBounce = source === 'bounce';
   const isPulse = source === 'pulse';
   const label = isBounce
     ? 'CLINK'
-    : tier === 'high'
-      ? 'LOUD CLANG'
-      : tier === 'low'
-        ? 'SOFT THUD'
-        : 'CLANG';
+    : customLabel
+      ? customLabel
+      : tier === 'high'
+        ? 'LOUD CLANG'
+        : tier === 'low'
+          ? 'SOFT THUD'
+          : 'CLANG';
 
   if (!isPulse) {
     state.noiseEvents.push({
@@ -2808,7 +3112,7 @@ function generateNoise(x, y, radius, tier, source = 'decoy') {
       source,
       label,
       life: 0,
-      duration: isBounce ? 0.65 : tier === 'high' ? 1.55 : 1.25,
+      duration: isBounce ? 0.65 : customLabel === 'CLAXON BLAST!' ? 1.8 : tier === 'high' ? 1.55 : 1.25,
     });
   }
 
@@ -2817,7 +3121,7 @@ function generateNoise(x, y, radius, tier, source = 'decoy') {
   if (isBounce) {
     playDecoySound('bounce', tier);
   } else {
-    playDecoySound('land', tier);
+    playDecoySound('land', customLabel === 'CLAXON BLAST!' ? 'high' : customLabel === 'WHISPER' ? 'low' : tier);
   }
 }
 
@@ -2937,10 +3241,11 @@ function updateDecoys(dt) {
     ammo.cooldown = Math.max(0, ammo.cooldown - dt);
   }
   if (ammo.charging) {
+    const maxR = getActiveNoiseStrength().maxThrowRange;
     ammo.chargeTime += dt;
     ammo.chargeDist += ammo.chargeDir * DECOY_CONFIG.chargeSpeed * dt;
-    if (ammo.chargeDist >= DECOY_CONFIG.maxThrowRange) {
-      ammo.chargeDist = DECOY_CONFIG.maxThrowRange;
+    if (ammo.chargeDist >= maxR) {
+      ammo.chargeDist = maxR;
       ammo.chargeDir = -1;
     } else if (ammo.chargeDist <= DECOY_CONFIG.minThrowRange) {
       ammo.chargeDist = DECOY_CONFIG.minThrowRange;
@@ -3018,28 +3323,33 @@ function updateDecoys(dt) {
           decoy.landingX = decoy.x;
           decoy.landingY = decoy.y;
           decoy.noiseTier = getFloorNoiseTier(decoy.landingX, decoy.landingY);
-          decoy.noiseRadius = DECOY_CONFIG.noiseRadiusByTier[decoy.noiseTier];
+          const dStrength = decoy.strength || NOISE_STRENGTHS[1];
+          decoy.noiseRadius = computeDecoyNoiseRadius(decoy.noiseTier, dStrength);
           decoy.pulseTimer = 0;
           decoy.pulsesLeft = DECOY_CONFIG.pulseCount - 1;
 
-          const sparkRgb =
-            decoy.noiseTier === 'high'
-              ? '251, 191, 36'
-              : decoy.noiseTier === 'low'
-                ? '125, 211, 252'
-                : '253, 224, 71';
+          const sparkRgb = dStrength.id === 'claxon'
+            ? '251, 113, 133'
+            : dStrength.id === 'whisper'
+              ? '125, 211, 252'
+              : decoy.noiseTier === 'high'
+                ? '251, 191, 36'
+                : decoy.noiseTier === 'low'
+                  ? '125, 211, 252'
+                  : '253, 224, 71';
           spawnLandingSparks(
             decoy.landingX,
             decoy.landingY,
             sparkRgb,
-            decoy.noiseTier === 'low' ? 4 : 8
+            dStrength.id === 'claxon' ? 12 : dStrength.id === 'whisper' ? 4 : 8
           );
           generateNoise(
             decoy.landingX,
             decoy.landingY,
             decoy.noiseRadius,
             decoy.noiseTier,
-            'decoy'
+            'decoy',
+            dStrength.landLabel
           );
           checkDecoyTargets(decoy.landingX, decoy.landingY);
           break;
@@ -3415,7 +3725,7 @@ function checkDecoyTargets(x, y) {
       const gate = state.gates.find((g) => g.id === target.gateId);
       if (gate) {
         gate.unlocked = true;
-        showBanner('GATE 01 UNLOCKED — Cross Moving Blockers', '#5eead4', 2.8);
+        showBanner(`${gate.label.toUpperCase()} UNLOCKED — Proceed to Exit`, '#5eead4', 2.8);
       }
       spawnContactFlash(target.x, target.y, '52, 211, 153', 44);
       playDecoySound('land', 'low');
@@ -3492,7 +3802,9 @@ function updateDynamicLevelElements(dt) {
       const nextMsg =
         currentLevelIndex === 0
           ? 'STAGE 01 COMPLETE  —  Press Enter or 2 for Stage 02'
-          : 'STAGE 02 COMPLETE  —  Press Enter or 1 to Replay';
+          : currentLevelIndex === 1
+            ? 'STAGE 02 COMPLETE  —  Press Enter or 3 for Stage 03'
+            : 'STAGE 03 COMPLETE  —  Press Enter or 1 to Replay';
       showBanner(nextMsg, '#34d399', 999);
       playDecoySound('land', 'high');
     }
@@ -3711,10 +4023,10 @@ function renderDecoyAimPreview() {
   }
 
   const raw = getActiveAimRawTarget();
+  const strength = getActiveNoiseStrength();
   const sim = simulateThrowTrajectory(raw.x, raw.y);
-  const noiseRadius = DECOY_CONFIG.noiseRadiusByTier[sim.tier];
-  const colorRgb =
-    sim.tier === 'high' ? '245, 158, 11' : sim.tier === 'low' ? '125, 211, 252' : '251, 191, 36';
+  const noiseRadius = computeDecoyNoiseRadius(sim.tier, strength);
+  const colorRgb = strength.colorRgb;
 
   ctx.save();
   // Acoustic radius preview centered at the simulated landing point (even after bounces).
@@ -3788,9 +4100,11 @@ function renderDecoyAimPreview() {
 
   // Power ring while holding E/F/Space to dial distance
   if (ammo.charging) {
-    const frac =
-      (ammo.chargeDist - DECOY_CONFIG.minThrowRange) /
-      (DECOY_CONFIG.maxThrowRange - DECOY_CONFIG.minThrowRange);
+    const maxR = strength.maxThrowRange;
+    const frac = Math.min(
+      1,
+      Math.max(0, (ammo.chargeDist - DECOY_CONFIG.minThrowRange) / (maxR - DECOY_CONFIG.minThrowRange))
+    );
     ctx.strokeStyle = `rgba(${colorRgb}, 0.95)`;
     ctx.lineWidth = 2.2;
     ctx.beginPath();
@@ -3804,9 +4118,11 @@ function renderDecoyAimPreview() {
     ctx.stroke();
   }
 
-  // Compact throw distance label beside landing spot (40px = 1.0m)
+  // Compact throw distance + strength label beside landing spot (40px = 1.0m)
   const meters = (sim.dist / GAME_CONFIG.tileSize).toFixed(1);
-  const tag = sim.clamped ? `${meters}m MAX` : `${meters}m`;
+  const tag = sim.clamped
+    ? `${strength.label} ${meters}m MAX`
+    : `${strength.label} ${meters}m`;
   ctx.font = '600 10px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'top';
@@ -4628,7 +4944,7 @@ function renderBezelHud(hoverText) {
   // Top outer wall bezel: stage title & compact environment legend
   ctx.textAlign = 'left';
   ctx.fillStyle = '#e2e8f0';
-  ctx.fillText(`${MAP.title}   [1/2: Stage  R: Reset]`, 20, 15);
+  ctx.fillText(`${MAP.title}   [1-3: Stage  Q: Noise  R: Reset]`, 20, 15);
 
   const legend = [
     { label: 'WALL', color: '#253247' },
@@ -4709,13 +5025,19 @@ function renderBezelHud(hoverText) {
     }
   }
 
-  const decoyPrefix = '  |  DECOYS ';
-  ctx.fillStyle = '#94a3b8';
+  const st = getActiveNoiseStrength();
+  const decoyPrefix = `  |  [Q] ${st.label}${st.cost > 1 ? `(${st.cost}x)` : ''} `;
+  ctx.fillStyle = st.colorHex;
   ctx.fillText(decoyPrefix, pipsStartX - 2, height - 20);
   const decoyPrefixW = ctx.measureText(decoyPrefix).width;
 
+  const sep = '  |  ';
+  ctx.fillStyle = '#64748b';
+  ctx.fillText(sep, pipsStartX - 2 - decoyPrefixW, height - 20);
+  const sepW = ctx.measureText(sep).width;
+
   ctx.fillStyle = statusColor;
-  ctx.fillText(statusText, pipsStartX - 2 - decoyPrefixW, height - 20);
+  ctx.fillText(statusText, pipsStartX - 2 - decoyPrefixW - sepW, height - 20);
   ctx.restore();
 }
 
