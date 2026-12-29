@@ -36,11 +36,21 @@ const DECOY_CONFIG = {
   rechargeTime: 5.0,
   throwCooldown: 0.45,
   maxThrowRange: 280,
-  minThrowRange: 24,
-  throwSpeed: 500,
-  peakHeight: 42,
+  minThrowRange: 32,
+  defaultKeyDist: 180,
+  throwSpeed: 480,
+  startHeight: 12,
+  minArcLift: 16,
+  maxArcLift: 54,
+  minFlightTime: 0.18,
+  maxFlightTime: 0.6,
+  chargeSpeed: 280,
+  simStep: 1 / 120,
+  trailLength: 14,
   radius: 5,
   restitution: 0.48,
+  hopVelocity: 92,
+  hopGravity: 940,
   activeDuration: 2.6,
   pulseCount: 3,
   pulseInterval: 0.52,
@@ -431,9 +441,15 @@ const state = {
     charges: DECOY_CONFIG.maxCharges,
     rechargeTimer: 0,
     cooldown: 0,
+    charging: false,
+    chargeKey: null,
+    chargeTime: 0,
+    chargeDist: DECOY_CONFIG.minThrowRange,
+    chargeDir: 1,
   },
   decoys: [],
   noiseEvents: [],
+  landingSparks: [],
   guards: createGuards(),
   ripples: [],
   input: {
@@ -1218,17 +1234,22 @@ function bindEvents() {
     state.input.keys.add(event.code);
 
     if (!event.repeat && (event.code === 'KeyE' || event.code === 'KeyF' || event.code === 'Space')) {
-      throwDecoyFromInput();
+      beginDecoyCharge(event.code);
     }
   });
 
   window.addEventListener('keyup', (event) => {
     state.input.keys.delete(event.code);
+    if (state.decoyAmmo.charging && event.code === state.decoyAmmo.chargeKey) {
+      releaseDecoyCharge();
+    }
   });
 
   window.addEventListener('blur', () => {
     state.input.keys.clear();
     state.input.pointer.down = false;
+    state.decoyAmmo.charging = false;
+    state.decoyAmmo.chargeKey = null;
   });
 
   canvas.addEventListener('pointerenter', (event) => {
@@ -1249,6 +1270,8 @@ function bindEvents() {
     }
     state.input.pointer.down = true;
     updatePointerPosition(event);
+    state.decoyAmmo.charging = false;
+    state.decoyAmmo.chargeKey = null;
     throwDecoy(state.input.pointer.x, state.input.pointer.y);
   });
 
@@ -1618,43 +1641,242 @@ function getFloorNoiseTier(x, y) {
   return floor ? FLOOR_TYPES[floor.type].noise : 'medium';
 }
 
-function getDecoyAimTarget(rawX, rawY) {
+function createBallisticParams(startX, startY, targetX, targetY) {
+  const dx = targetX - startX;
+  const dy = targetY - startY;
+  const flightDist = Math.max(1, Math.hypot(dx, dy));
+  const duration = Math.max(
+    DECOY_CONFIG.minFlightTime,
+    Math.min(DECOY_CONFIG.maxFlightTime, flightDist / DECOY_CONFIG.throwSpeed)
+  );
+  const rangeFrac = Math.min(1, flightDist / DECOY_CONFIG.maxThrowRange);
+  const arcLift =
+    DECOY_CONFIG.minArcLift +
+    rangeFrac * (DECOY_CONFIG.maxArcLift - DECOY_CONFIG.minArcLift);
+  const gravity = (8 * arcLift) / (duration * duration);
+  // Solve z(duration) = 0 exactly given z(0) = startHeight.
+  const vz =
+    (0.5 * gravity * duration * duration - DECOY_CONFIG.startHeight) / duration;
+
+  return {
+    vx: dx / duration,
+    vy: dy / duration,
+    vz,
+    gravity,
+    duration,
+    flightDist,
+    arcLift,
+  };
+}
+
+function stepBallisticBody(body, dt) {
+  const nextX = body.x + body.vx * dt;
+  const nextY = body.y + body.vy * dt;
+
+  const hitWallX =
+    Math.abs(body.vx) > 1e-4 &&
+    isWallTile(
+      Math.floor((nextX + Math.sign(body.vx) * DECOY_CONFIG.radius) / GAME_CONFIG.tileSize),
+      Math.floor(body.y / GAME_CONFIG.tileSize)
+    );
+  const hitWallY =
+    Math.abs(body.vy) > 1e-4 &&
+    isWallTile(
+      Math.floor(body.x / GAME_CONFIG.tileSize),
+      Math.floor((nextY + Math.sign(body.vy) * DECOY_CONFIG.radius) / GAME_CONFIG.tileSize)
+    );
+
+  let bounced = false;
+  if (hitWallX) {
+    body.vx = -body.vx * DECOY_CONFIG.restitution;
+    bounced = true;
+  } else {
+    body.x = nextX;
+  }
+
+  if (hitWallY) {
+    body.vy = -body.vy * DECOY_CONFIG.restitution;
+    bounced = true;
+  } else {
+    body.y = nextY;
+  }
+
+  const safe = resolveWallCollisions(body.x, body.y, DECOY_CONFIG.radius);
+  body.x = safe.x;
+  body.y = safe.y;
+
+  if (bounced && body.bounces < 2) {
+    body.bounces += 1;
+    body.vz *= 0.68;
+  }
+
+  body.vz -= body.gravity * dt;
+  body.z += body.vz * dt;
+
+  const landed = body.z <= 0;
+  if (landed) {
+    body.z = 0;
+  }
+
+  return { bounced, landed };
+}
+
+function getThrowOriginAndTarget(rawX, rawY) {
   const p = state.player;
   const dx = rawX - p.x;
   const dy = rawY - p.y;
   const rawDist = Math.hypot(dx, dy);
-  const clampedDist = Math.min(DECOY_CONFIG.maxThrowRange, Math.max(DECOY_CONFIG.minThrowRange, rawDist));
+  const clampedDist = Math.min(
+    DECOY_CONFIG.maxThrowRange,
+    Math.max(DECOY_CONFIG.minThrowRange, rawDist)
+  );
+  const clamped = rawDist > DECOY_CONFIG.maxThrowRange + 1;
   const angle = rawDist > 1e-4 ? Math.atan2(dy, dx) : p.angle;
-  const tx = p.x + Math.cos(angle) * clampedDist;
-  const ty = p.y + Math.sin(angle) * clampedDist;
 
-  // Stop preview at the first solid wall hit so banking/blocking reads clearly.
-  const hit = castWallRay(p.x, p.y, angle, clampedDist);
-  const bounced = hit.dist < clampedDist - 2;
-  const landingX = bounced ? hit.x - Math.cos(angle) * (DECOY_CONFIG.radius + 2) : tx;
-  const landingY = bounced ? hit.y - Math.sin(angle) * (DECOY_CONFIG.radius + 2) : ty;
-  const safe = resolveWallCollisions(landingX, landingY, DECOY_CONFIG.radius);
+  const handOffset = p.radius + 2;
+  const startSafe = resolveWallCollisions(
+    p.x + Math.cos(angle) * handOffset,
+    p.y + Math.sin(angle) * handOffset,
+    DECOY_CONFIG.radius
+  );
+  const targetX = p.x + Math.cos(angle) * clampedDist;
+  const targetY = p.y + Math.sin(angle) * clampedDist;
+
   return {
-    targetX: tx,
-    targetY: ty,
-    previewX: safe.x,
-    previewY: safe.y,
+    startX: startSafe.x,
+    startY: startSafe.y,
+    targetX,
+    targetY,
     angle,
     dist: clampedDist,
-    bounced,
-    tier: getFloorNoiseTier(safe.x, safe.y),
+    clamped,
   };
 }
 
-function throwDecoyFromInput() {
+function simulateThrowTrajectory(rawX, rawY) {
+  const origin = getThrowOriginAndTarget(rawX, rawY);
+  const params = createBallisticParams(
+    origin.startX,
+    origin.startY,
+    origin.targetX,
+    origin.targetY
+  );
+
+  const simBody = {
+    x: origin.startX,
+    y: origin.startY,
+    z: DECOY_CONFIG.startHeight,
+    vx: params.vx,
+    vy: params.vy,
+    vz: params.vz,
+    gravity: params.gravity,
+    bounces: 0,
+  };
+
+  const points = [{ x: simBody.x, y: simBody.y, z: simBody.z }];
+  const bouncePoints = [];
+  let elapsed = 0;
+
+  for (let i = 0; i < 160; i += 1) {
+    const step = stepBallisticBody(simBody, DECOY_CONFIG.simStep);
+    elapsed += DECOY_CONFIG.simStep;
+
+    if (step.bounced && bouncePoints.length < 2) {
+      bouncePoints.push({ x: simBody.x, y: simBody.y, z: simBody.z });
+    }
+
+    if (i % 2 === 1 || step.bounced || step.landed) {
+      points.push({ x: simBody.x, y: simBody.y, z: simBody.z });
+    }
+
+    if (step.landed || elapsed >= 1.2) {
+      break;
+    }
+  }
+
+  return {
+    startX: origin.startX,
+    startY: origin.startY,
+    targetX: origin.targetX,
+    targetY: origin.targetY,
+    landingX: simBody.x,
+    landingY: simBody.y,
+    previewX: simBody.x,
+    previewY: simBody.y,
+    angle: origin.angle,
+    dist: origin.dist,
+    clamped: origin.clamped,
+    bounced: bouncePoints.length > 0,
+    bouncePoints,
+    points,
+    params,
+    tier: getFloorNoiseTier(simBody.x, simBody.y),
+  };
+}
+
+function getDecoyAimTarget(rawX, rawY) {
+  return simulateThrowTrajectory(rawX, rawY);
+}
+
+function getActiveAimRawTarget() {
+  const p = state.player;
+  const ammo = state.decoyAmmo;
+  if (ammo.charging) {
+    const angle = state.input.pointer.inside
+      ? Math.atan2(state.input.pointer.y - p.y, state.input.pointer.x - p.x)
+      : p.angle;
+    return {
+      x: p.x + Math.cos(angle) * ammo.chargeDist,
+      y: p.y + Math.sin(angle) * ammo.chargeDist,
+    };
+  }
   if (state.input.pointer.inside) {
-    throwDecoy(state.input.pointer.x, state.input.pointer.y);
+    return { x: state.input.pointer.x, y: state.input.pointer.y };
+  }
+  return {
+    x: p.x + Math.cos(p.angle) * DECOY_CONFIG.defaultKeyDist,
+    y: p.y + Math.sin(p.angle) * DECOY_CONFIG.defaultKeyDist,
+  };
+}
+
+function beginDecoyCharge(code) {
+  const ammo = state.decoyAmmo;
+  if (ammo.charging || ammo.charges <= 0 || ammo.cooldown > 0) {
     return;
   }
+  ammo.charging = true;
+  ammo.chargeKey = code;
+  ammo.chargeTime = 0;
+  ammo.chargeDist = DECOY_CONFIG.minThrowRange;
+  ammo.chargeDir = 1;
+}
+
+function releaseDecoyCharge() {
+  const ammo = state.decoyAmmo;
+  if (!ammo.charging) {
+    return false;
+  }
+  const wasQuickTap = ammo.chargeTime < 0.15;
+  const chargeDist = ammo.chargeDist;
+  ammo.charging = false;
+  ammo.chargeKey = null;
+
+  if (wasQuickTap) {
+    if (state.input.pointer.inside) {
+      return throwDecoy(state.input.pointer.x, state.input.pointer.y);
+    }
+    const p = state.player;
+    return throwDecoy(
+      p.x + Math.cos(p.angle) * DECOY_CONFIG.defaultKeyDist,
+      p.y + Math.sin(p.angle) * DECOY_CONFIG.defaultKeyDist
+    );
+  }
+
   const p = state.player;
-  const tx = p.x + Math.cos(p.angle) * 180;
-  const ty = p.y + Math.sin(p.angle) * 180;
-  throwDecoy(tx, ty);
+  const angle = state.input.pointer.inside
+    ? Math.atan2(state.input.pointer.y - p.y, state.input.pointer.x - p.x)
+    : p.angle;
+  return throwDecoy(p.x + Math.cos(angle) * chargeDist, p.y + Math.sin(angle) * chargeDist);
 }
 
 function throwDecoy(rawTargetX, rawTargetY) {
@@ -1664,37 +1886,60 @@ function throwDecoy(rawTargetX, rawTargetY) {
   }
 
   const p = state.player;
-  const aim = getDecoyAimTarget(rawTargetX, rawTargetY);
-  const duration = Math.max(0.2, Math.min(0.56, aim.dist / DECOY_CONFIG.throwSpeed));
-  const vx = (Math.cos(aim.angle) * aim.dist) / duration;
-  const vy = (Math.sin(aim.angle) * aim.dist) / duration;
+  const origin = getThrowOriginAndTarget(rawTargetX, rawTargetY);
+  const params = createBallisticParams(
+    origin.startX,
+    origin.startY,
+    origin.targetX,
+    origin.targetY
+  );
 
   ammo.charges -= 1;
   ammo.cooldown = DECOY_CONFIG.throwCooldown;
 
-  // Turn player slightly toward throw direction for snappy feel.
-  p.angle = aim.angle;
+  // Turn player toward throw direction for snappy feel.
+  p.angle = origin.angle;
 
   state.decoys.push({
-    x: p.x + Math.cos(aim.angle) * (p.radius + 2),
-    y: p.y + Math.sin(aim.angle) * (p.radius + 2),
-    z: 10,
-    vx,
-    vy,
-    vz: (4 * DECOY_CONFIG.peakHeight) / duration,
-    gravity: (8 * DECOY_CONFIG.peakHeight) / (duration * duration),
+    x: origin.startX,
+    y: origin.startY,
+    z: DECOY_CONFIG.startHeight,
+    vx: params.vx,
+    vy: params.vy,
+    vz: params.vz,
+    gravity: params.gravity,
     spin: 0,
     phase: 'flying',
     bounces: 0,
+    hopZ: 0,
+    hopVz: 0,
     activeTimer: 0,
     pulseTimer: 0,
     pulsesLeft: DECOY_CONFIG.pulseCount,
+    trail: [{ x: origin.startX, y: origin.startY, z: DECOY_CONFIG.startHeight }],
     noiseTier: 'medium',
     noiseRadius: DECOY_CONFIG.noiseRadiusByTier.medium,
   });
 
   playDecoySound('throw', 'medium');
   return true;
+}
+
+function spawnLandingSparks(x, y, colorRgb, count) {
+  for (let i = 0; i < count; i += 1) {
+    const a = (Math.PI * 2 * i) / count + (seededRand(x + y + i * 7.3) - 0.5) * 0.5;
+    const speed = 34 + seededRand(x * 0.3 + i * 11.7) * 52;
+    state.landingSparks.push({
+      x,
+      y,
+      vx: Math.cos(a) * speed,
+      vy: Math.sin(a) * speed,
+      life: 0,
+      duration: 0.24 + seededRand(y * 0.5 + i * 3.1) * 0.14,
+      colorRgb,
+      size: 1.5 + seededRand(i * 5.9) * 1.3,
+    });
+  }
 }
 
 function spawnNoiseRing(x, y, maxRadius, tier, isBounce) {
@@ -1866,6 +2111,17 @@ function updateDecoys(dt) {
   if (ammo.cooldown > 0) {
     ammo.cooldown = Math.max(0, ammo.cooldown - dt);
   }
+  if (ammo.charging) {
+    ammo.chargeTime += dt;
+    ammo.chargeDist += ammo.chargeDir * DECOY_CONFIG.chargeSpeed * dt;
+    if (ammo.chargeDist >= DECOY_CONFIG.maxThrowRange) {
+      ammo.chargeDist = DECOY_CONFIG.maxThrowRange;
+      ammo.chargeDir = -1;
+    } else if (ammo.chargeDist <= DECOY_CONFIG.minThrowRange) {
+      ammo.chargeDist = DECOY_CONFIG.minThrowRange;
+      ammo.chargeDir = 1;
+    }
+  }
   if (ammo.charges < DECOY_CONFIG.maxCharges) {
     ammo.rechargeTimer += dt;
     if (ammo.rechargeTimer >= DECOY_CONFIG.rechargeTime) {
@@ -1880,69 +2136,77 @@ function updateDecoys(dt) {
     const decoy = state.decoys[i];
 
     if (decoy.phase === 'flying') {
-      decoy.spin += dt * 16;
-      const nextX = decoy.x + decoy.vx * dt;
-      const nextY = decoy.y + decoy.vy * dt;
+      // Sub-step physics to keep arcs and wall bounces framerate-independent.
+      let remaining = dt;
+      while (remaining > 1e-6 && decoy.phase === 'flying') {
+        const subDt = Math.min(remaining, DECOY_CONFIG.simStep);
+        remaining -= subDt;
+        decoy.spin += subDt * 16;
 
-      const hitWallX = isWallTile(
-        Math.floor((nextX + Math.sign(decoy.vx) * DECOY_CONFIG.radius) / GAME_CONFIG.tileSize),
-        Math.floor(decoy.y / GAME_CONFIG.tileSize)
-      );
-      const hitWallY = isWallTile(
-        Math.floor(decoy.x / GAME_CONFIG.tileSize),
-        Math.floor((nextY + Math.sign(decoy.vy) * DECOY_CONFIG.radius) / GAME_CONFIG.tileSize)
-      );
+        const prevBounces = decoy.bounces;
+        const step = stepBallisticBody(decoy, subDt);
 
-      let bounced = false;
-      if (hitWallX) {
-        decoy.vx = -decoy.vx * DECOY_CONFIG.restitution;
-        bounced = true;
-      } else {
-        decoy.x = nextX;
+        if (step.bounced && decoy.bounces > prevBounces) {
+          spawnLandingSparks(decoy.x, decoy.y - decoy.z * 0.5, '226, 232, 240', 4);
+          generateNoise(decoy.x, decoy.y, DECOY_CONFIG.wallBounceNoise, 'medium', 'bounce');
+        }
+
+        if (step.landed) {
+          decoy.vx = 0;
+          decoy.vy = 0;
+          decoy.vz = 0;
+          decoy.phase = 'active';
+          decoy.hopZ = 0;
+          decoy.hopVz = DECOY_CONFIG.hopVelocity;
+          decoy.landingX = decoy.x;
+          decoy.landingY = decoy.y;
+          decoy.noiseTier = getFloorNoiseTier(decoy.landingX, decoy.landingY);
+          decoy.noiseRadius = DECOY_CONFIG.noiseRadiusByTier[decoy.noiseTier];
+          decoy.pulseTimer = 0;
+          decoy.pulsesLeft = DECOY_CONFIG.pulseCount - 1;
+
+          const sparkRgb =
+            decoy.noiseTier === 'high'
+              ? '251, 191, 36'
+              : decoy.noiseTier === 'low'
+                ? '125, 211, 252'
+                : '253, 224, 71';
+          spawnLandingSparks(
+            decoy.landingX,
+            decoy.landingY,
+            sparkRgb,
+            decoy.noiseTier === 'low' ? 4 : 8
+          );
+          generateNoise(
+            decoy.landingX,
+            decoy.landingY,
+            decoy.noiseRadius,
+            decoy.noiseTier,
+            'decoy'
+          );
+          break;
+        }
       }
 
-      if (hitWallY) {
-        decoy.vy = -decoy.vy * DECOY_CONFIG.restitution;
-        bounced = true;
-      } else {
-        decoy.y = nextY;
-      }
-
-      const safe = resolveWallCollisions(decoy.x, decoy.y, DECOY_CONFIG.radius);
-      decoy.x = safe.x;
-      decoy.y = safe.y;
-
-      if (bounced && decoy.bounces < 2) {
-        decoy.bounces += 1;
-        decoy.vz *= 0.65;
-        generateNoise(decoy.x, decoy.y, DECOY_CONFIG.wallBounceNoise, 'medium', 'bounce');
-      }
-
-      decoy.vz -= decoy.gravity * dt;
-      decoy.z += decoy.vz * dt;
-
-      if (decoy.z <= 0) {
-        decoy.z = 0;
-        decoy.vx = 0;
-        decoy.vy = 0;
-        decoy.vz = 0;
-        decoy.phase = 'active';
-        decoy.landingX = decoy.x;
-        decoy.landingY = decoy.y;
-        decoy.noiseTier = getFloorNoiseTier(decoy.landingX, decoy.landingY);
-        decoy.noiseRadius = DECOY_CONFIG.noiseRadiusByTier[decoy.noiseTier];
-        decoy.pulseTimer = 0;
-        decoy.pulsesLeft = DECOY_CONFIG.pulseCount - 1;
-
-        generateNoise(
-          decoy.landingX,
-          decoy.landingY,
-          decoy.noiseRadius,
-          decoy.noiseTier,
-          'decoy'
-        );
+      decoy.trail.push({ x: decoy.x, y: decoy.y, z: decoy.z });
+      if (decoy.trail.length > DECOY_CONFIG.trailLength) {
+        decoy.trail.shift();
       }
       continue;
+    }
+
+    // Subtle vertical landing hop settle while anchored to the landing spot.
+    if (decoy.hopZ > 0 || decoy.hopVz > 0) {
+      decoy.spin += dt * 4.5;
+      decoy.hopVz -= DECOY_CONFIG.hopGravity * dt;
+      decoy.hopZ += decoy.hopVz * dt;
+      if (decoy.hopZ <= 0) {
+        decoy.hopZ = 0;
+        decoy.hopVz = 0;
+      }
+    }
+    if (decoy.trail.length > 0) {
+      decoy.trail.shift();
     }
 
     // Active distraction lure emitting follow-up acoustic rings at landing position.
@@ -1963,6 +2227,19 @@ function updateDecoys(dt) {
     if (decoy.activeTimer >= DECOY_CONFIG.activeDuration) {
       state.decoys.splice(i, 1);
     }
+  }
+
+  for (let i = state.landingSparks.length - 1; i >= 0; i -= 1) {
+    const sp = state.landingSparks[i];
+    sp.life += dt;
+    if (sp.life >= sp.duration) {
+      state.landingSparks.splice(i, 1);
+      continue;
+    }
+    sp.x += sp.vx * dt;
+    sp.y += sp.vy * dt;
+    sp.vx *= 0.88;
+    sp.vy *= 0.88;
   }
 }
 
@@ -2272,66 +2549,143 @@ function renderFootstepRipples() {
 }
 
 function renderDecoyAimPreview() {
-  if (!state.input.pointer.inside || state.decoyAmmo.charges <= 0) {
+  const ammo = state.decoyAmmo;
+  if (ammo.charges <= 0 || (!state.input.pointer.inside && !ammo.charging)) {
     return;
   }
 
-  const py = state.input.pointer.y;
-  if (py <= GAME_CONFIG.tileSize || py >= GAME_CONFIG.height - GAME_CONFIG.tileSize) {
-    return;
+  if (!ammo.charging) {
+    const py = state.input.pointer.y;
+    if (py <= GAME_CONFIG.tileSize || py >= GAME_CONFIG.height - GAME_CONFIG.tileSize) {
+      return;
+    }
   }
 
-  const p = state.player;
-  const aim = getDecoyAimTarget(state.input.pointer.x, state.input.pointer.y);
-  const noiseRadius = DECOY_CONFIG.noiseRadiusByTier[aim.tier];
+  const raw = getActiveAimRawTarget();
+  const sim = simulateThrowTrajectory(raw.x, raw.y);
+  const noiseRadius = DECOY_CONFIG.noiseRadiusByTier[sim.tier];
   const colorRgb =
-    aim.tier === 'high' ? '245, 158, 11' : aim.tier === 'low' ? '125, 211, 252' : '251, 191, 36';
+    sim.tier === 'high' ? '245, 158, 11' : sim.tier === 'low' ? '125, 211, 252' : '251, 191, 36';
 
   ctx.save();
-  // Subtle preview of the acoustic radius at the landing spot.
-  ctx.strokeStyle = `rgba(${colorRgb}, 0.16)`;
-  ctx.fillStyle = `rgba(${colorRgb}, 0.03)`;
+  // Acoustic radius preview centered at the simulated landing point (even after bounces).
+  ctx.strokeStyle = `rgba(${colorRgb}, ${ammo.charging ? 0.28 : 0.16})`;
+  ctx.fillStyle = `rgba(${colorRgb}, ${ammo.charging ? 0.05 : 0.025})`;
   ctx.lineWidth = 1;
   ctx.setLineDash([6, 6]);
   ctx.beginPath();
-  ctx.arc(aim.previewX, aim.previewY, noiseRadius, 0, Math.PI * 2);
+  ctx.arc(sim.landingX, sim.landingY, noiseRadius, 0, Math.PI * 2);
   ctx.fill();
   ctx.stroke();
 
-  // Gentle curved throw arc from player to landing target.
-  const midX = (p.x + aim.previewX) / 2;
-  const midY = (p.y + aim.previewY) / 2 - Math.min(28, aim.dist * 0.12);
-  ctx.strokeStyle = `rgba(${colorRgb}, 0.34)`;
-  ctx.lineWidth = 1.4;
-  ctx.setLineDash([4, 5]);
-  ctx.beginPath();
-  ctx.moveTo(p.x, p.y);
-  ctx.quadraticCurveTo(midX, midY, aim.previewX, aim.previewY);
-  ctx.stroke();
+  // Ground shadow projection path along the floor
+  if (sim.points.length > 1) {
+    ctx.strokeStyle = 'rgba(148, 163, 184, 0.2)';
+    ctx.lineWidth = 1.2;
+    ctx.setLineDash([3, 5]);
+    ctx.beginPath();
+    ctx.moveTo(sim.points[0].x, sim.points[0].y);
+    for (let i = 1; i < sim.points.length; i += 1) {
+      ctx.lineTo(sim.points[i].x, sim.points[i].y);
+    }
+    ctx.stroke();
+
+    // True elevated ballistic trajectory arc
+    ctx.strokeStyle = `rgba(${colorRgb}, ${ammo.charging ? 0.72 : 0.45})`;
+    ctx.lineWidth = ammo.charging ? 2 : 1.5;
+    ctx.setLineDash([4, 4]);
+    ctx.beginPath();
+    ctx.moveTo(sim.points[0].x, sim.points[0].y - sim.points[0].z);
+    for (let i = 1; i < sim.points.length; i += 1) {
+      ctx.lineTo(sim.points[i].x, sim.points[i].y - sim.points[i].z);
+    }
+    ctx.stroke();
+  }
   ctx.setLineDash([]);
 
-  // Landing reticle pip
-  ctx.strokeStyle = `rgba(${colorRgb}, 0.65)`;
-  ctx.lineWidth = 1.4;
+  // Wall ricochet impact markers along trajectory
+  for (const bp of sim.bouncePoints) {
+    ctx.strokeStyle = 'rgba(226, 232, 240, 0.8)';
+    ctx.lineWidth = 1.2;
+    ctx.beginPath();
+    ctx.arc(bp.x, bp.y - bp.z, 4, 0, Math.PI * 2);
+    ctx.stroke();
+  }
+
+  // Landing reticle crosshair
+  ctx.strokeStyle = `rgba(${colorRgb}, 0.85)`;
+  ctx.lineWidth = 1.5;
   ctx.beginPath();
-  ctx.arc(aim.previewX, aim.previewY, 6, 0, Math.PI * 2);
+  ctx.arc(sim.landingX, sim.landingY, 7, 0, Math.PI * 2);
   ctx.stroke();
-  ctx.fillStyle = `rgba(${colorRgb}, 0.7)`;
+  ctx.fillStyle = `rgba(${colorRgb}, 0.9)`;
   ctx.beginPath();
-  ctx.arc(aim.previewX, aim.previewY, 2, 0, Math.PI * 2);
+  ctx.arc(sim.landingX, sim.landingY, 2.1, 0, Math.PI * 2);
   ctx.fill();
+
+  // Power ring while holding E/F/Space to dial distance
+  if (ammo.charging) {
+    const frac =
+      (ammo.chargeDist - DECOY_CONFIG.minThrowRange) /
+      (DECOY_CONFIG.maxThrowRange - DECOY_CONFIG.minThrowRange);
+    ctx.strokeStyle = `rgba(${colorRgb}, 0.95)`;
+    ctx.lineWidth = 2.2;
+    ctx.beginPath();
+    ctx.arc(
+      sim.landingX,
+      sim.landingY,
+      11.5,
+      -Math.PI / 2,
+      -Math.PI / 2 + frac * Math.PI * 2
+    );
+    ctx.stroke();
+  }
+
+  // Compact throw distance label beside landing spot (40px = 1.0m)
+  const meters = (sim.dist / GAME_CONFIG.tileSize).toFixed(1);
+  const tag = sim.clamped ? `${meters}m MAX` : `${meters}m`;
+  ctx.font = '600 10px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'top';
+  ctx.fillStyle = `rgba(${colorRgb}, 0.88)`;
+  ctx.fillText(tag, sim.landingX, sim.landingY + 11);
   ctx.restore();
 }
 
 function renderDecoys() {
   for (const decoy of state.decoys) {
-    const scale = 1 + decoy.z * 0.012;
-    const shadowAlpha = Math.max(0.18, 0.5 - decoy.z * 0.007);
+    const drawZ = decoy.phase === 'flying' ? decoy.z : decoy.hopZ;
+    const scale = 1 + drawZ * 0.012;
+    const shadowAlpha = Math.max(0.18, 0.52 - drawZ * 0.007);
     const activePulse =
       decoy.phase === 'active' ? (Math.sin(state.elapsed * 18) + 1) / 2 : 0;
 
     ctx.save();
-    // Ground shadow directly beneath arc position
+    // Fading trajectory ribbon behind airborne decoy
+    if (decoy.trail && decoy.trail.length > 1) {
+      for (let i = 1; i < decoy.trail.length; i += 1) {
+        const a = decoy.trail[i - 1];
+        const b = decoy.trail[i];
+        const frac = i / decoy.trail.length;
+        ctx.strokeStyle = `rgba(251, 191, 36, ${(frac * 0.48).toFixed(3)})`;
+        ctx.lineWidth = 1 + frac * 2.2;
+        ctx.beginPath();
+        ctx.moveTo(a.x, a.y - a.z);
+        ctx.lineTo(b.x, b.y - b.z);
+        ctx.stroke();
+      }
+    }
+
+    // Subtle ground drop ring communicating altitude while falling
+    if (decoy.phase === 'flying' && drawZ > 1) {
+      ctx.strokeStyle = 'rgba(251, 191, 36, 0.28)';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.arc(decoy.x, decoy.y, 4 + drawZ * 0.12, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+
+    // Ground shadow directly beneath current ground coordinate
     ctx.fillStyle = `rgba(2, 6, 23, ${shadowAlpha.toFixed(3)})`;
     ctx.beginPath();
     ctx.ellipse(decoy.x + 1.5, decoy.y + 2, 5.5, 4, 0, 0, Math.PI * 2);
@@ -2346,7 +2700,7 @@ function renderDecoys() {
     }
 
     // Elevated decoy puck body (wind-up brass noise chime)
-    ctx.translate(decoy.x, decoy.y - decoy.z);
+    ctx.translate(decoy.x, decoy.y - drawZ);
     ctx.scale(scale, scale);
     ctx.rotate(decoy.spin);
 
@@ -2367,6 +2721,19 @@ function renderDecoys() {
     ctx.beginPath();
     ctx.arc(0, 0, 2.1, 0, Math.PI * 2);
     ctx.fill();
+    ctx.restore();
+  }
+
+  // Impact dust/spark puffs on wall bounce and landing
+  if (state.landingSparks.length > 0) {
+    ctx.save();
+    for (const sp of state.landingSparks) {
+      const alpha = 1 - sp.life / sp.duration;
+      ctx.fillStyle = `rgba(${sp.colorRgb}, ${(alpha * 0.85).toFixed(3)})`;
+      ctx.beginPath();
+      ctx.arc(sp.x, sp.y, sp.size * alpha + 0.4, 0, Math.PI * 2);
+      ctx.fill();
+    }
     ctx.restore();
   }
 }
@@ -2746,7 +3113,7 @@ function renderGuards() {
 
 function renderHoverInspector() {
   if (!state.input.pointer.inside) {
-    return 'WASD: Move  |  Shift: Sneak  |  Click / E: Throw Decoy';
+    return 'WASD: Move  |  Shift: Sneak  |  Click / Hold E: Aim & Throw';
   }
 
   const px = state.input.pointer.x;
