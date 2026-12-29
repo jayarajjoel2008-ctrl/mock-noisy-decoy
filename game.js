@@ -21,6 +21,69 @@ const PLAYER_CONFIG = {
   response: 22,
 };
 
+const GUARD_CONFIG = {
+  radius: 14,
+  turnSpeed: 6.5,
+  coneRange: 175,
+  coneHalfAngle: 0.45, // ~26 degrees each side (~52° FOV)
+  coneRays: 28,
+};
+
+// Guard patrol definitions (coordinates are tile centers in grid space).
+const GUARD_ROUTES = [
+  {
+    id: 'guard-atrium',
+    label: 'Atrium Sentinel',
+    speed: 74,
+    loop: true,
+    startIndex: 0,
+    waypoints: [
+      { tx: 11.5, ty: 6.5, pause: 1.1, lookAngles: [Math.PI * 0.5, 0] },
+      { tx: 21.5, ty: 6.5, pause: 1.0, lookAngles: [Math.PI * 0.5, Math.PI] },
+      { tx: 21.5, ty: 11.5, pause: 1.2, lookAngles: [Math.PI, -Math.PI * 0.5] },
+      { tx: 11.5, ty: 11.5, pause: 1.0, lookAngles: [-Math.PI * 0.5, 0] },
+    ],
+  },
+  {
+    id: 'guard-north',
+    label: 'North Hall Patrol',
+    speed: 68,
+    loop: false,
+    startIndex: 1,
+    waypoints: [
+      { tx: 10.5, ty: 2.5, pause: 1.3, lookAngles: [Math.PI, Math.PI * 0.45] },
+      { tx: 16.5, ty: 2.5, pause: 0.9, lookAngles: [-Math.PI * 0.5, 0] },
+      { tx: 22.0, ty: 2.5, pause: 1.3, lookAngles: [0, Math.PI * 0.55] },
+    ],
+  },
+  {
+    id: 'guard-south',
+    label: 'Maintenance Patrol',
+    speed: 72,
+    loop: false,
+    startIndex: 2,
+    waypoints: [
+      { tx: 10.5, ty: 14.5, pause: 1.4, lookAngles: [Math.PI, -Math.PI * 0.2] },
+      { tx: 16.5, ty: 14.5, pause: 0.8, lookAngles: [Math.PI * 0.5, 0] },
+      { tx: 22.0, ty: 14.5, pause: 1.2, lookAngles: [0, -Math.PI * 0.5] },
+    ],
+  },
+  {
+    id: 'guard-vault',
+    label: 'Vault Wing Patrol',
+    speed: 70,
+    loop: false,
+    startIndex: 3,
+    waypoints: [
+      { tx: 25.5, ty: 3.5, pause: 1.2, lookAngles: [Math.PI, -Math.PI * 0.4] },
+      { tx: 28.5, ty: 3.5, pause: 0.25, lookAngles: [] },
+      { tx: 28.5, ty: 9.5, pause: 0.35, lookAngles: [] },
+      { tx: 26.5, ty: 9.5, pause: 1.4, lookAngles: [Math.PI, Math.PI * 0.5] },
+      { tx: 26.5, ty: 14.5, pause: 1.4, lookAngles: [Math.PI, 0.2] },
+    ],
+  },
+];
+
 const FLOOR_TYPES = {
   carpet: {
     label: 'Carpet (Quiet)',
@@ -275,6 +338,44 @@ const dustMotes = Array.from({ length: 22 }, (_, i) => ({
   phase: seededRand(i * 17.9) * Math.PI * 2,
 }));
 
+function createGuards() {
+  const s = GAME_CONFIG.tileSize;
+  return GUARD_ROUTES.map((route, idx) => {
+    const waypoints = route.waypoints.map((wp) => ({
+      x: wp.tx * s,
+      y: wp.ty * s,
+      pause: wp.pause || 0,
+      lookAngles: wp.lookAngles || [],
+    }));
+    const startIdx = route.startIndex % waypoints.length;
+    const nextIdx = (startIdx + 1) % waypoints.length;
+    const start = waypoints[startIdx];
+    const next = waypoints[nextIdx];
+    return {
+      id: route.id,
+      label: route.label,
+      speed: route.speed,
+      radius: GUARD_CONFIG.radius,
+      loop: route.loop,
+      direction: 1,
+      waypoints,
+      waypointIndex: startIdx,
+      x: start.x,
+      y: start.y,
+      angle: Math.atan2(next.y - start.y, next.x - start.x),
+      mode: 'patrol',
+      pauseTimer: 0,
+      pauseDuration: 0,
+      moving: false,
+      walkPhase: idx * 1.3,
+      prevStepCycle: 0,
+      stepSide: 1,
+      ledPhase: idx * 1.9,
+      conePolygon: [],
+    };
+  });
+}
+
 const state = {
   running: false,
   elapsed: 0,
@@ -299,6 +400,7 @@ const state = {
     prevStepCycle: 0,
     cloakBlend: 0,
   },
+  guards: createGuards(),
   ripples: [],
   input: {
     keys: new Set(),
@@ -1120,7 +1222,7 @@ function normalizeAngle(angle) {
   return a;
 }
 
-function resolvePlayerWallCollisions(x, y, radius) {
+function resolveWallCollisions(x, y, radius) {
   const s = GAME_CONFIG.tileSize;
   let rx = x;
   let ry = y;
@@ -1238,7 +1340,7 @@ function updatePlayer(dt) {
 
   const prevX = player.x;
   const prevY = player.y;
-  const resolved = resolvePlayerWallCollisions(
+  const resolved = resolveWallCollisions(
     player.x + player.vx * dt,
     player.y + player.vy * dt,
     player.radius
@@ -1286,6 +1388,193 @@ function updatePlayer(dt) {
   }
 }
 
+function castWallRay(originX, originY, angle, maxDist) {
+  const s = GAME_CONFIG.tileSize;
+  const dx = Math.cos(angle);
+  const dy = Math.sin(angle);
+
+  let col = Math.floor(originX / s);
+  let row = Math.floor(originY / s);
+
+  if (isWallTile(col, row)) {
+    return { x: originX, y: originY, dist: 0 };
+  }
+
+  const stepX = dx >= 0 ? 1 : -1;
+  const stepY = dy >= 0 ? 1 : -1;
+  const tDeltaX = Math.abs(dx) > 1e-8 ? Math.abs(s / dx) : Infinity;
+  const tDeltaY = Math.abs(dy) > 1e-8 ? Math.abs(s / dy) : Infinity;
+
+  let tMaxX =
+    dx > 1e-8
+      ? ((col + 1) * s - originX) / dx
+      : dx < -1e-8
+        ? (originX - col * s) / -dx
+        : Infinity;
+  let tMaxY =
+    dy > 1e-8
+      ? ((row + 1) * s - originY) / dy
+      : dy < -1e-8
+        ? (originY - row * s) / -dy
+        : Infinity;
+
+  let dist = 0;
+  for (let iter = 0; iter < 40; iter += 1) {
+    if (tMaxX < tMaxY) {
+      dist = tMaxX;
+      tMaxX += tDeltaX;
+      col += stepX;
+    } else {
+      dist = tMaxY;
+      tMaxY += tDeltaY;
+      row += stepY;
+    }
+
+    if (dist >= maxDist) {
+      return {
+        x: originX + dx * maxDist,
+        y: originY + dy * maxDist,
+        dist: maxDist,
+      };
+    }
+
+    if (isWallTile(col, row)) {
+      return {
+        x: originX + dx * dist,
+        y: originY + dy * dist,
+        dist,
+      };
+    }
+  }
+
+  return {
+    x: originX + dx * maxDist,
+    y: originY + dy * maxDist,
+    dist: maxDist,
+  };
+}
+
+function updateGuardCone(guard) {
+  const { coneRange, coneHalfAngle, coneRays } = GUARD_CONFIG;
+  const pts = [{ x: guard.x, y: guard.y }];
+  for (let i = 0; i <= coneRays; i += 1) {
+    const t = i / coneRays;
+    const rayAngle = guard.angle - coneHalfAngle + t * coneHalfAngle * 2;
+    pts.push(castWallRay(guard.x, guard.y, rayAngle, coneRange));
+  }
+  guard.conePolygon = pts;
+}
+
+function advanceGuardWaypoint(guard) {
+  if (guard.loop) {
+    guard.waypointIndex = (guard.waypointIndex + 1) % guard.waypoints.length;
+    return;
+  }
+
+  let next = guard.waypointIndex + guard.direction;
+  if (next >= guard.waypoints.length) {
+    guard.direction = -1;
+    next = guard.waypoints.length - 2;
+  } else if (next < 0) {
+    guard.direction = 1;
+    next = 1;
+  }
+  guard.waypointIndex = Math.max(0, Math.min(guard.waypoints.length - 1, next));
+}
+
+function spawnGuardGrateRipple(guard) {
+  const col = Math.floor(guard.x / GAME_CONFIG.tileSize);
+  const row = Math.floor(guard.y / GAME_CONFIG.tileSize);
+  const floor = getFloorAt(col, row);
+  if (!floor || FLOOR_TYPES[floor.type].noise !== 'high') {
+    return;
+  }
+  state.ripples.push({
+    x: guard.x,
+    y: guard.y,
+    radius: 4,
+    maxRadius: 34,
+    life: 0,
+    duration: 0.55,
+    color: '239, 68, 68',
+    alpha: 0.28,
+  });
+}
+
+function updateGuard(guard, dt) {
+  const targetWp = guard.waypoints[guard.waypointIndex];
+
+  if (guard.mode === 'pause') {
+    guard.moving = false;
+    guard.pauseTimer += dt;
+    guard.walkPhase *= 0.85;
+    guard.prevStepCycle = Math.floor(guard.walkPhase / Math.PI);
+
+    // Sweep gaze across configured lookAngles during the waypoint pause.
+    const looks = targetWp.lookAngles;
+    if (looks.length > 0 && guard.pauseDuration > 0) {
+      const progress = Math.min(0.999, guard.pauseTimer / guard.pauseDuration);
+      const lookIdx = Math.floor(progress * looks.length);
+      const targetAngle = looks[lookIdx];
+      const diff = normalizeAngle(targetAngle - guard.angle);
+      guard.angle += diff * (1 - Math.exp(-GUARD_CONFIG.turnSpeed * dt));
+    }
+
+    if (guard.pauseTimer >= guard.pauseDuration) {
+      advanceGuardWaypoint(guard);
+      guard.mode = 'patrol';
+      guard.pauseTimer = 0;
+      guard.pauseDuration = 0;
+    }
+
+    updateGuardCone(guard);
+    return;
+  }
+
+  const dx = targetWp.x - guard.x;
+  const dy = targetWp.y - guard.y;
+  const dist = Math.hypot(dx, dy);
+  const step = guard.speed * dt;
+
+  if (dist <= Math.max(2.5, step)) {
+    guard.x = targetWp.x;
+    guard.y = targetWp.y;
+    guard.moving = false;
+    if (targetWp.pause > 0) {
+      guard.mode = 'pause';
+      guard.pauseTimer = 0;
+      guard.pauseDuration = targetWp.pause;
+    } else {
+      advanceGuardWaypoint(guard);
+    }
+  } else {
+    const dirX = dx / dist;
+    const dirY = dy / dist;
+    const resolved = resolveWallCollisions(
+      guard.x + dirX * step,
+      guard.y + dirY * step,
+      guard.radius
+    );
+    guard.x = resolved.x;
+    guard.y = resolved.y;
+    guard.moving = true;
+
+    const targetAngle = Math.atan2(dirY, dirX);
+    const diff = normalizeAngle(targetAngle - guard.angle);
+    guard.angle += diff * (1 - Math.exp(-GUARD_CONFIG.turnSpeed * 1.4 * dt));
+
+    guard.walkPhase += dt * 7.6;
+    const stepCycle = Math.floor(guard.walkPhase / Math.PI);
+    if (stepCycle !== guard.prevStepCycle) {
+      guard.prevStepCycle = stepCycle;
+      guard.stepSide *= -1;
+      spawnGuardGrateRipple(guard);
+    }
+  }
+
+  updateGuardCone(guard);
+}
+
 function update(dt) {
   state.elapsed += dt;
   state.frameCount += 1;
@@ -1298,6 +1587,9 @@ function update(dt) {
   }
 
   updatePlayer(dt);
+  for (const guard of state.guards) {
+    updateGuard(guard, dt);
+  }
 
   for (let i = state.ripples.length - 1; i >= 0; i -= 1) {
     const ripple = state.ripples[i];
@@ -1548,9 +1840,216 @@ function renderPlayer() {
   ctx.restore();
 }
 
+function renderGuardCones() {
+  ctx.save();
+  for (const guard of state.guards) {
+    const pts = guard.conePolygon;
+    if (pts.length < 3) {
+      continue;
+    }
+
+    const grad = ctx.createRadialGradient(
+      guard.x,
+      guard.y,
+      10,
+      guard.x,
+      guard.y,
+      GUARD_CONFIG.coneRange
+    );
+    grad.addColorStop(0, 'rgba(251, 191, 36, 0.24)');
+    grad.addColorStop(0.55, 'rgba(245, 158, 11, 0.11)');
+    grad.addColorStop(1, 'rgba(245, 158, 11, 0)');
+
+    ctx.beginPath();
+    ctx.moveTo(pts[0].x, pts[0].y);
+    for (let i = 1; i < pts.length; i += 1) {
+      ctx.lineTo(pts[i].x, pts[i].y);
+    }
+    ctx.closePath();
+    ctx.fillStyle = grad;
+    ctx.fill();
+
+    // Subtle crisp beam edge lines
+    ctx.strokeStyle = 'rgba(251, 191, 36, 0.18)';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(pts[0].x, pts[0].y);
+    ctx.lineTo(pts[1].x, pts[1].y);
+    ctx.moveTo(pts[0].x, pts[0].y);
+    ctx.lineTo(pts[pts.length - 1].x, pts[pts.length - 1].y);
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
+function renderGuards() {
+  for (const guard of state.guards) {
+    const stride = guard.moving ? Math.sin(guard.walkPhase) : 0;
+    const scanning = guard.mode === 'pause' && guard.pauseDuration > 0;
+    const bob = guard.moving ? Math.abs(Math.sin(guard.walkPhase)) * 0.6 : 0;
+    const ledOn = Math.sin(state.elapsed * 3.8 + guard.ledPhase) > 0.2;
+
+    ctx.save();
+    ctx.translate(guard.x, guard.y);
+
+    // Subtle security patrol ring around feet
+    ctx.save();
+    ctx.strokeStyle = scanning ? 'rgba(248, 113, 113, 0.42)' : 'rgba(245, 158, 11, 0.28)';
+    ctx.lineWidth = 1.25;
+    if (scanning) {
+      ctx.setLineDash([4, 4]);
+    }
+    ctx.beginPath();
+    ctx.arc(0, 0, guard.radius + 3, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.restore();
+
+    // Ground contact shadow
+    ctx.fillStyle = 'rgba(2, 6, 23, 0.56)';
+    ctx.beginPath();
+    ctx.ellipse(2.5, 3.5, 13.5, 11.2, guard.angle, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.rotate(guard.angle);
+    ctx.scale(1 + bob * 0.015, 1 - bob * 0.015);
+
+    // Scanning chevron cue when paused and sweeping a doorway/room
+    if (scanning) {
+      const scanPulse = 0.35 + ((Math.sin(state.elapsed * 6) + 1) / 2) * 0.35;
+      ctx.strokeStyle = `rgba(251, 191, 36, ${scanPulse.toFixed(3)})`;
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.moveTo(20, -4.5);
+      ctx.lineTo(24.5, 0);
+      ctx.lineTo(20, 4.5);
+      ctx.stroke();
+    }
+
+    // Armored boots stride
+    const footSwing = stride * 5.2;
+    ctx.fillStyle = '#0b101a';
+    ctx.strokeStyle = 'rgba(148, 163, 184, 0.22)';
+    ctx.lineWidth = 0.8;
+    ctx.beginPath();
+    ctx.ellipse(footSwing, -6, 4.6, 2.8, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.ellipse(-footSwing, 6, 4.6, 2.8, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+
+    // Left arm swinging mildly
+    const armSwing = -stride * 3.0;
+    ctx.fillStyle = '#312329';
+    ctx.beginPath();
+    ctx.ellipse(3.5 + armSwing, -10.5, 4.8, 2.8, 0.2, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#111827';
+    ctx.beginPath();
+    ctx.arc(6.5 + armSwing * 0.7, -9.2, 2.4, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Right arm holding tactical flashlight forward
+    ctx.fillStyle = '#312329';
+    ctx.beginPath();
+    ctx.ellipse(5.5, 10.2, 5.2, 2.8, -0.15, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#111827';
+    ctx.beginPath();
+    ctx.arc(9.5, 8.6, 2.5, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Flashlight barrel + glowing lens
+    ctx.fillStyle = '#334155';
+    ctx.fillRect(8.5, 6.8, 7.5, 3.6);
+    ctx.fillStyle = '#fde68a';
+    ctx.fillRect(15.2, 7.2, 1.8, 2.8);
+
+    // Broad armored torso / security uniform
+    ctx.fillStyle = '#2d232b';
+    ctx.strokeStyle = '#991b1b';
+    ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    ctx.moveTo(-6.8, -10.5);
+    ctx.quadraticCurveTo(0, -13, 6.2, -9.5);
+    ctx.quadraticCurveTo(8.8, 0, 6.2, 9.5);
+    ctx.quadraticCurveTo(0, 13, -6.8, 10.5);
+    ctx.quadraticCurveTo(-8.4, 0, -6.8, -10.5);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    // Crimson/amber security shoulder pauldrons
+    ctx.fillStyle = '#b91c1c';
+    ctx.beginPath();
+    ctx.roundRect(-3.8, -11.6, 7.4, 4.2, 1.6);
+    ctx.roundRect(-3.8, 7.4, 7.4, 4.2, 1.6);
+    ctx.fill();
+
+    ctx.fillStyle = '#f59e0b';
+    ctx.fillRect(-1.5, -11.2, 2.8, 1.6);
+    ctx.fillRect(-1.5, 9.6, 2.8, 1.6);
+
+    // Back radio unit + tiny blinking standby LED
+    ctx.fillStyle = '#141721';
+    ctx.strokeStyle = '#475569';
+    ctx.lineWidth = 0.9;
+    ctx.beginPath();
+    ctx.roundRect(-11.5, -5.2, 5.2, 10.4, 2);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = ledOn ? '#ef4444' : '#450a0a';
+    ctx.beginPath();
+    ctx.arc(-8.9, -2.5, 1.25, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Armored security cap + forward brim (distinct silhouette from player hood)
+    ctx.fillStyle = '#1a161c';
+    ctx.strokeStyle = '#f59e0b';
+    ctx.lineWidth = 1.1;
+    ctx.beginPath();
+    ctx.arc(1.2, 0, 7.4, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+
+    // Forward cap bill / visor brim
+    ctx.fillStyle = '#090b10';
+    ctx.beginPath();
+    ctx.moveTo(5.6, -5.2);
+    ctx.quadraticCurveTo(11.4, 0, 5.6, 5.2);
+    ctx.quadraticCurveTo(7.4, 0, 5.6, -5.2);
+    ctx.closePath();
+    ctx.fill();
+
+    // Subtle amber cap badge stripe
+    ctx.fillStyle = '#fbbf24';
+    ctx.fillRect(4.8, -1.6, 1.8, 3.2);
+
+    ctx.restore();
+  }
+}
+
 function renderHoverInspector() {
   if (!state.input.pointer.inside) {
     return 'WASD / Arrows: Move  |  Shift: Sneak  |  Hover map to inspect';
+  }
+
+  const px = state.input.pointer.x;
+  const py = state.input.pointer.y;
+  for (const guard of state.guards) {
+    if (Math.hypot(px - guard.x, py - guard.y) <= guard.radius + 6) {
+      const modeLabel = guard.mode === 'pause' ? 'Scanning' : 'Patrolling';
+      ctx.save();
+      ctx.strokeStyle = '#fbbf24';
+      ctx.lineWidth = 1.8;
+      ctx.beginPath();
+      ctx.arc(guard.x, guard.y, guard.radius + 6, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+      return `Guard: ${guard.label} (${modeLabel})`;
+    }
   }
 
   const s = GAME_CONFIG.tileSize;
@@ -1614,6 +2113,7 @@ function renderBezelHud(hoverText) {
     { label: 'QUIET', color: '#2b3b5c' },
     { label: 'GRATE', color: '#92600e' },
     { label: 'HIDE', color: '#2dd4bf' },
+    { label: 'GUARD', color: '#dc2626' },
   ];
 
   let lx = width - 20;
@@ -1672,6 +2172,8 @@ function render() {
 
   renderDynamicDetails();
   renderFootstepRipples();
+  renderGuardCones();
+  renderGuards();
   renderPlayer();
   const hoverText = renderHoverInspector();
   renderBezelHud(hoverText);
@@ -1697,6 +2199,9 @@ function gameLoop(timestamp) {
 }
 
 function init() {
+  for (const guard of state.guards) {
+    updateGuardCone(guard);
+  }
   resizeCanvas();
   bindEvents();
   state.running = true;
