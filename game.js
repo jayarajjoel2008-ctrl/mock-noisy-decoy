@@ -729,7 +729,378 @@ const LEVEL_RELAY_COMPLEX = {
   ],
 };
 
-const LEVELS = [LEVEL_TRAINING, LEVEL_VAULT_WING, LEVEL_RELAY_COMPLEX];
+// Distinct guard reaction profiles by sound type.
+const SOUND_RESPONSES = {
+  footstep: {
+    priority: 1,
+    speed: 84,
+    inspectDuration: 2.0,
+    sweepAmp: 0.55,
+    badge: '?',
+    badgeColor: '#fbbf24',
+  },
+  whisper: {
+    priority: 1,
+    speed: 72,
+    inspectDuration: 1.8,
+    sweepAmp: 0.45,
+    badge: '?',
+    badgeColor: '#7dd3fc',
+  },
+  bounce: {
+    priority: 2,
+    speed: 88,
+    inspectDuration: 2.2,
+    sweepAmp: 0.55,
+    badge: '?',
+    badgeColor: '#cbd5e1',
+  },
+  chime: {
+    priority: 3,
+    speed: 96,
+    inspectDuration: 2.8,
+    sweepAmp: 0.65,
+    badge: '?',
+    badgeColor: '#fb923c',
+  },
+  decoy: {
+    priority: 3,
+    speed: 96,
+    inspectDuration: 2.8,
+    sweepAmp: 0.65,
+    badge: '?',
+    badgeColor: '#fb923c',
+  },
+  pulse: {
+    priority: 3,
+    speed: 96,
+    inspectDuration: 2.8,
+    sweepAmp: 0.65,
+    badge: '?',
+    badgeColor: '#fb923c',
+  },
+  steam: {
+    priority: 3,
+    speed: 90,
+    inspectDuration: 2.6,
+    sweepAmp: 0.6,
+    badge: '~',
+    badgeColor: '#67e8f9',
+  },
+  speaker: {
+    priority: 4,
+    speed: 112,
+    inspectDuration: 3.6,
+    sweepAmp: 0.78,
+    badge: '♪',
+    badgeColor: '#c084fc',
+  },
+  bell: {
+    priority: 4,
+    speed: 122,
+    inspectDuration: 3.8,
+    sweepAmp: 0.85,
+    badge: '!',
+    badgeColor: '#fde047',
+  },
+  claxon: {
+    priority: 5,
+    speed: 132,
+    inspectDuration: 4.2,
+    sweepAmp: 0.95,
+    badge: '!!',
+    badgeColor: '#fb7185',
+  },
+};
+
+// Stage 04: Acoustics Lab — horizontal + vertical moving obstacles, timed dual-switch throw,
+// interactive distraction locations (Bell / Steam Valve / PA Speaker), & sound-sensitive guards
+const LEVEL_ACOUSTICS_LAB = {
+  id: 'stage-04',
+  title: 'STAGE 04  //  ACOUSTICS LAB',
+  spawn: { tx: 2.5, ty: 13.5, angle: 0 },
+  vaultDecor: false,
+  decoyRechargeTime: 3.5,
+  exitZone: { x: 29, y: 8, w: 2, h: 2, label: 'EXIT' },
+  checkpoints: [
+    { minTileX: 1, tx: 2.5, ty: 13.5, label: 'West Entry' },
+    { minTileX: 7.5, tx: 8.2, ty: 8.5, label: 'Acoustics Floor' },
+    { minTileX: 19.5, tx: 20.5, ty: 8.5, label: 'Timed Shutter Lane' },
+  ],
+  floors: [
+    { x: 1, y: 1, w: 6, h: 16, type: 'carpet', zone: 'Entry Quiet Bay' },
+    { x: 7, y: 1, w: 12, h: 16, type: 'slate', zone: 'Acoustics Floor' },
+    { x: 19, y: 1, w: 6, h: 5, type: 'grate', zone: 'NE Grate Bay' },
+    { x: 19, y: 6, w: 6, h: 6, type: 'server', zone: 'Timed Shutter Lane' },
+    { x: 19, y: 12, w: 6, h: 5, type: 'concrete', zone: 'South Steam Bay' },
+    { x: 25, y: 1, w: 6, h: 16, type: 'vault', zone: 'Extraction Lab' },
+  ],
+  walls: [
+    // Perimeter
+    { x: 0, y: 0, w: 32, h: 1 },
+    { x: 0, y: 17, w: 32, h: 1 },
+    { x: 0, y: 1, w: 1, h: 16 },
+    { x: 31, y: 1, w: 1, h: 16 },
+
+    // West / Center partition (doors at y=2..3, 8..9, 14..15)
+    { x: 7, y: 1, w: 1, h: 1 },
+    { x: 7, y: 4, w: 1, h: 4 },
+    { x: 7, y: 10, w: 1, h: 4 },
+    { x: 7, y: 16, w: 1, h: 1 },
+
+    // Low throw-over baffles in Acoustics Floor
+    { x: 9, y: 7, w: 1, h: 4, low: true },
+    { x: 14, y: 7, w: 1, h: 4, low: true },
+
+    // Center / East partition (open doors y=2..3, wide timed shutter window y=7..10, door y=14..15)
+    { x: 19, y: 1, w: 1, h: 1 },
+    { x: 19, y: 4, w: 1, h: 3 },
+    { x: 19, y: 11, w: 1, h: 3 },
+    { x: 19, y: 16, w: 1, h: 1 },
+
+    // Extraction Lab partition (locked Lab Gate at y=8..9)
+    { x: 25, y: 1, w: 1, h: 7 },
+    { x: 25, y: 10, w: 1, h: 7 },
+  ],
+  doors: [
+    { x: 7, y: 2, w: 1, h: 2, orientation: 'v' },
+    { x: 7, y: 8, w: 1, h: 2, orientation: 'v' },
+    { x: 7, y: 14, w: 1, h: 2, orientation: 'v' },
+    { x: 19, y: 2, w: 1, h: 2, orientation: 'v' },
+    { x: 19, y: 7, w: 1, h: 4, orientation: 'v' },
+    { x: 19, y: 14, w: 1, h: 2, orientation: 'v' },
+    { x: 25, y: 8, w: 1, h: 2, orientation: 'v' },
+  ],
+  gates: [
+    {
+      id: 'gate-l4-exit',
+      x: 25,
+      y: 8,
+      w: 1,
+      h: 2,
+      targetId: 'l4-target-a',
+      label: 'Lab Gate',
+    },
+  ],
+  // Timed pair: hit Switch A and Switch B within 10s of each other to unlock Lab Gate!
+  targets: [
+    {
+      id: 'l4-target-a',
+      tx: 11.5,
+      ty: 8.5,
+      radius: 26,
+      gateId: 'gate-l4-exit',
+      pairGroup: 'lab-pair',
+      timeLimit: 10.0,
+      label: 'Switch A',
+    },
+    {
+      id: 'l4-target-b',
+      tx: 21.5,
+      ty: 8.5,
+      radius: 26,
+      gateId: 'gate-l4-exit',
+      pairGroup: 'lab-pair',
+      timeLimit: 10.0,
+      label: 'Switch B',
+    },
+  ],
+  // 2 horizontal moving bulkheads + 2 vertical moving shutters
+  blockers: [
+    {
+      id: 'l4-horiz-n',
+      axis: 'h',
+      row: 4,
+      w: 3,
+      h: 1,
+      minTileX: 9.0,
+      maxTileX: 15.0,
+      freq: 0.95,
+      phase: 0,
+      label: 'Bulkhead N',
+      tier: 'standard',
+    },
+    {
+      id: 'l4-horiz-s',
+      axis: 'h',
+      row: 13,
+      w: 3,
+      h: 1,
+      minTileX: 9.0,
+      maxTileX: 15.0,
+      freq: 1.05,
+      phase: Math.PI,
+      label: 'Bulkhead S',
+      tier: 'standard',
+    },
+    {
+      id: 'l4-vert-mid',
+      axis: 'v',
+      col: 17,
+      w: 1,
+      h: 3,
+      minTileY: 5.5,
+      maxTileY: 9.5,
+      freq: 1.35,
+      phase: 0.5,
+      label: 'Mid Shield',
+      tier: 'fast',
+    },
+    {
+      id: 'l4-vert-gate',
+      axis: 'v',
+      col: 19,
+      w: 1,
+      h: 2,
+      minTileY: 7.0,
+      maxTileY: 9.0,
+      freq: 1.55,
+      phase: Math.PI,
+      label: 'Fast Shutter',
+      tier: 'fast',
+    },
+  ],
+  // Interactive distraction fixtures triggered by throwing decoys at them
+  distractionNodes: [
+    {
+      id: 'node-bell',
+      type: 'bell',
+      label: 'Alarm Bell',
+      tx: 12.0,
+      ty: 2.5,
+      triggerRadius: 34,
+      noiseRadius: 300,
+      tier: 'high',
+      soundId: 'bell',
+      cooldown: 4.0,
+    },
+    {
+      id: 'node-steam',
+      type: 'steam',
+      label: 'Steam Valve',
+      tx: 21.5,
+      ty: 14.5,
+      triggerRadius: 34,
+      noiseRadius: 235,
+      tier: 'medium',
+      soundId: 'steam',
+      cooldown: 4.5,
+    },
+    {
+      id: 'node-speaker',
+      type: 'speaker',
+      label: 'PA Speaker',
+      tx: 23.5,
+      ty: 2.5,
+      triggerRadius: 34,
+      noiseRadius: 290,
+      tier: 'high',
+      soundId: 'speaker',
+      cooldown: 4.0,
+    },
+  ],
+  hidingSpots: [
+    { id: 'l4-w-lockers', type: 'locker', label: 'Entry Lockers', x: 1, y: 1, w: 1, h: 2 },
+    { id: 'l4-w-crates', type: 'crates', label: 'Entry Crates', x: 1, y: 7, w: 2, h: 1 },
+    { id: 'l4-w-shadow', type: 'shadow', label: 'Shadow Alcove', x: 1, y: 15, w: 2, h: 2 },
+    { id: 'l4-m-shadow-n', type: 'shadow', label: 'Shadow Alcove', x: 13, y: 1, w: 2, h: 1 },
+    { id: 'l4-m-shadow-s', type: 'shadow', label: 'Shadow Alcove', x: 13, y: 16, w: 2, h: 1 },
+    { id: 'l4-m-planter-nw', type: 'foliage', label: 'Planter Cover', x: 8, y: 5, w: 1, h: 1 },
+    { id: 'l4-m-planter-sw', type: 'foliage', label: 'Planter Cover', x: 8, y: 12, w: 1, h: 1 },
+    { id: 'l4-e-servers', type: 'server_rack', label: 'Lab Servers', x: 20, y: 1, w: 2, h: 1 },
+    { id: 'l4-e-shadow-s', type: 'shadow', label: 'Shadow Alcove', x: 20, y: 16, w: 2, h: 1 },
+    { id: 'l4-e-lockers', type: 'locker', label: 'Pipe Lockers', x: 24, y: 15, w: 1, h: 2 },
+    { id: 'l4-v-planter-n', type: 'foliage', label: 'Planter Cover', x: 26, y: 6, w: 1, h: 1 },
+    { id: 'l4-v-planter-s', type: 'foliage', label: 'Planter Cover', x: 26, y: 11, w: 1, h: 1 },
+    { id: 'l4-v-shadow-n', type: 'shadow', label: 'Shadow Alcove', x: 29, y: 1, w: 2, h: 1 },
+    { id: 'l4-v-shadow-s', type: 'shadow', label: 'Shadow Alcove', x: 29, y: 16, w: 2, h: 1 },
+  ],
+  guards: [
+    {
+      id: 'l4-west',
+      label: 'Entry Patrol',
+      speed: 74,
+      hearingRadius: 56,
+      sensitivity: 'normal',
+      loop: false,
+      startIndex: 0,
+      waypoints: [
+        { tx: 5.5, ty: 4.0, pause: 1.0, lookAngles: [Math.PI * 0.5, 0] },
+        { tx: 5.5, ty: 13.0, pause: 1.0, lookAngles: [-Math.PI * 0.5, Math.PI] },
+      ],
+    },
+    {
+      id: 'l4-mid-north',
+      label: 'Acoustic Sentry N',
+      speed: 78,
+      hearingRadius: 72,
+      sensitivity: 'acoustic',
+      loop: false,
+      startIndex: 0,
+      waypoints: [
+        { tx: 10.5, ty: 2.5, pause: 0.9, lookAngles: [0, Math.PI * 0.5] },
+        { tx: 16.5, ty: 2.5, pause: 0.9, lookAngles: [Math.PI, Math.PI * 0.5] },
+      ],
+    },
+    {
+      id: 'l4-mid-south',
+      label: 'Steam Watch S',
+      speed: 76,
+      hearingRadius: 64,
+      sensitivity: 'curious',
+      loop: false,
+      startIndex: 1,
+      waypoints: [
+        { tx: 10.5, ty: 14.5, pause: 0.9, lookAngles: [0, -Math.PI * 0.5] },
+        { tx: 16.5, ty: 14.5, pause: 0.9, lookAngles: [Math.PI, -Math.PI * 0.5] },
+      ],
+    },
+    {
+      id: 'l4-east-north',
+      label: 'Shutter Guard N',
+      speed: 82,
+      hearingRadius: 60,
+      sensitivity: 'acoustic',
+      loop: false,
+      startIndex: 0,
+      waypoints: [
+        { tx: 21.5, ty: 5.0, pause: 0.85, lookAngles: [Math.PI * 0.5, 0] },
+        { tx: 23.5, ty: 5.0, pause: 0.85, lookAngles: [Math.PI * 0.5, Math.PI] },
+      ],
+    },
+    {
+      id: 'l4-east-south',
+      label: 'Shutter Guard S',
+      speed: 80,
+      hearingRadius: 60,
+      sensitivity: 'curious',
+      loop: false,
+      startIndex: 1,
+      waypoints: [
+        { tx: 23.5, ty: 12.0, pause: 0.85, lookAngles: [-Math.PI * 0.5, Math.PI] },
+        { tx: 21.5, ty: 12.0, pause: 0.85, lookAngles: [-Math.PI * 0.5, 0] },
+      ],
+    },
+  ],
+  stencils: [
+    { text: 'TIMED PAIR (10s)', x: 11.5, y: 10.6 },
+    { text: 'SWITCH B', x: 21.5, y: 10.6 },
+    { text: 'BELL', x: 12.0, y: 1.55 },
+    { text: 'SPEAKER', x: 23.5, y: 1.55 },
+    { text: 'STEAM', x: 21.5, y: 15.65 },
+    { text: 'LAB EXIT', x: 28.0, y: 6.2 },
+  ],
+  lights: [
+    { x: 160, y: 360, radius: 240, color: '148, 197, 255', alpha: 0.08 },
+    { x: 480, y: 110, radius: 170, color: '253, 224, 71', alpha: 0.1 },
+    { x: 520, y: 360, radius: 280, color: '186, 230, 253', alpha: 0.08 },
+    { x: 940, y: 110, radius: 170, color: '192, 132, 252', alpha: 0.1 },
+    { x: 860, y: 580, radius: 170, color: '103, 232, 249', alpha: 0.1 },
+    { x: 1160, y: 360, radius: 190, color: '52, 211, 153', alpha: 0.1 },
+  ],
+};
+
+const LEVELS = [LEVEL_TRAINING, LEVEL_VAULT_WING, LEVEL_RELAY_COMPLEX, LEVEL_ACOUSTICS_LAB];
 let currentLevelIndex = 0;
 let MAP = LEVELS[0];
 let GUARD_ROUTES = MAP.guards;
@@ -849,10 +1220,13 @@ function createGuards() {
       investigatePath: [],
       investigateTarget: null,
       investigateSource: null,
+      responseProfile: SOUND_RESPONSES.chime,
+      sensitivity: route.sensitivity || 'normal',
       alertTimer: 0,
       inspectTimer: 0,
+      inspectDurationCurrent: GUARD_CONFIG.inspectDuration,
       alertPulse: 0,
-      hearingRadius: GUARD_CONFIG.hearingRadius,
+      hearingRadius: route.hearingRadius || GUARD_CONFIG.hearingRadius,
       hearingFlash: 0,
       heardFrom: null,
       heardLineTimer: 0,
@@ -920,6 +1294,8 @@ const state = {
   blockers: [],
   gates: [],
   targets: [],
+  distractionNodes: [],
+  steamClouds: [],
   checkpointIndex: 0,
   sightExposure: 0,
   spottedTimer: 0,
@@ -992,11 +1368,36 @@ rebuildObjectColliders();
 function createBlockers() {
   const s = GAME_CONFIG.tileSize;
   return (MAP.blockers || []).map((b) => {
+    const axis = b.axis || 'v';
+    if (axis === 'h') {
+      const startTileX = b.minTileX + (0.5 + 0.5 * Math.sin(b.phase)) * (b.maxTileX - b.minTileX);
+      return {
+        id: b.id,
+        label: b.label,
+        tier: b.tier || 'standard',
+        axis: 'h',
+        row: b.row,
+        w: b.w * s,
+        h: b.h * s,
+        minX: b.minTileX * s,
+        maxX: b.maxTileX * s,
+        freq: b.freq,
+        phase: b.phase,
+        x: startTileX * s,
+        y: b.row * s + 4,
+        rw: b.w * s,
+        rh: b.h * s - 8,
+        vx: 0,
+        vy: 0,
+      };
+    }
+
     const startTileY = b.minTileY + (0.5 + 0.5 * Math.sin(b.phase)) * (b.maxTileY - b.minTileY);
     return {
       id: b.id,
       label: b.label,
       tier: b.tier || 'standard',
+      axis: 'v',
       col: b.col,
       w: b.w * s,
       h: b.h * s,
@@ -1008,6 +1409,7 @@ function createBlockers() {
       y: startTileY * s,
       rw: b.w * s - 8,
       rh: b.h * s,
+      vx: 0,
       vy: 0,
     };
   });
@@ -1034,11 +1436,33 @@ function createTargets() {
     id: t.id,
     label: t.label,
     gateId: t.gateId,
+    pairGroup: t.pairGroup || null,
+    timeLimit: t.timeLimit || 0,
+    timer: 0,
+    locked: false,
     x: t.tx * s,
     y: t.ty * s,
     radius: t.radius,
     hit: false,
     hitFlash: 0,
+  }));
+}
+
+function createDistractionNodes() {
+  const s = GAME_CONFIG.tileSize;
+  return (MAP.distractionNodes || []).map((n) => ({
+    id: n.id,
+    type: n.type,
+    label: n.label,
+    x: n.tx * s,
+    y: n.ty * s,
+    triggerRadius: n.triggerRadius || 34,
+    noiseRadius: n.noiseRadius || 260,
+    tier: n.tier || 'medium',
+    soundId: n.soundId || n.type,
+    cooldownDuration: n.cooldown || 4.0,
+    cooldown: 0,
+    pulse: 0,
   }));
 }
 
@@ -1125,6 +1549,8 @@ function loadLevel(index) {
   state.blockers = createBlockers();
   state.gates = createGates();
   state.targets = createTargets();
+  state.distractionNodes = createDistractionNodes();
+  state.steamClouds = [];
   state.checkpointIndex = 0;
   state.levelComplete = false;
   state.bannerTimer = 0;
@@ -1135,8 +1561,10 @@ function loadLevel(index) {
     showBanner('STAGE 01: Hit Target With Decoy', '#fbbf24', 2.6);
   } else if (currentLevelIndex === 1) {
     showBanner('STAGE 02: Vault Wing', '#7dd3fc', 2.0);
-  } else {
+  } else if (currentLevelIndex === 2) {
     showBanner('STAGE 03: Relay Complex — [Q] Whisper / Chime / Claxon', '#fb7185', 3.0);
+  } else {
+    showBanner('STAGE 04: Acoustics Lab — Timed Switches & Sound Fixtures', '#c084fc', 3.2);
   }
 
   buildStaticLayer();
@@ -1360,6 +1788,31 @@ function drawBlockerTracks(target) {
 
   target.save();
   for (const b of blockers) {
+    if (b.axis === 'h') {
+      const y = b.row * s;
+      const xLeft = b.minTileX * s;
+      const xRight = (b.maxTileX + b.w) * s;
+      const centerY = y + (b.h * s) / 2;
+
+      target.fillStyle = 'rgba(9, 13, 22, 0.72)';
+      target.fillRect(xLeft, y + 12, xRight - xLeft, b.h * s - 24);
+
+      target.strokeStyle =
+        b.tier === 'fast' ? 'rgba(248, 113, 113, 0.34)' : 'rgba(56, 189, 248, 0.28)';
+      target.lineWidth = 2;
+      target.setLineDash([8, 8]);
+      target.beginPath();
+      target.moveTo(xLeft + 6, centerY);
+      target.lineTo(xRight - 6, centerY);
+      target.stroke();
+      target.setLineDash([]);
+
+      target.fillStyle = b.tier === 'fast' ? '#7f1d1d' : '#1e3a5f';
+      target.fillRect(xLeft, y + 8, 4, b.h * s - 16);
+      target.fillRect(xRight - 4, y + 8, 4, b.h * s - 16);
+      continue;
+    }
+
     const x = b.col * s;
     const yTop = b.minTileY * s;
     const yBot = (b.maxTileY + b.h) * s;
@@ -2006,6 +2459,10 @@ function bindEvents() {
     }
     if (!event.repeat && event.code === 'Digit3') {
       loadLevel(2);
+      return;
+    }
+    if (!event.repeat && event.code === 'Digit4') {
+      loadLevel(3);
       return;
     }
     if (!event.repeat && event.code === 'KeyQ') {
@@ -3130,11 +3587,26 @@ function canGuardHear(guard, nx, ny, noiseRadius) {
   return dist <= noiseRadius + guard.hearingRadius;
 }
 
+function getSoundResponse(source) {
+  return SOUND_RESPONSES[source] || SOUND_RESPONSES.chime;
+}
+
+function getEffectiveGuardSpeed(guard, profile) {
+  let speed = profile.speed;
+  if (guard.sensitivity === 'acoustic' && (profile === SOUND_RESPONSES.bell || profile === SOUND_RESPONSES.claxon || profile === SOUND_RESPONSES.speaker)) {
+    speed = Math.round(speed * 1.15);
+  } else if (guard.sensitivity === 'curious' && (profile === SOUND_RESPONSES.whisper || profile === SOUND_RESPONSES.steam)) {
+    speed = Math.round(speed * 1.18);
+  }
+  return speed;
+}
+
 function alertGuardsToNoise(nx, ny, noiseRadius, source = 'decoy') {
   const s = GAME_CONFIG.tileSize;
   const goalCol = Math.floor(nx / s);
   const goalRow = Math.floor(ny / s);
-  const incomingPriority = NOISE_CONFIG.priorityBySource[source] || 1;
+  const incomingProfile = getSoundResponse(source);
+  const incomingPriority = incomingProfile.priority;
   const heard = [];
 
   for (const guard of state.guards) {
@@ -3148,11 +3620,12 @@ function alertGuardsToNoise(nx, ny, noiseRadius, source = 'decoy') {
       guard.mode === 'investigate' ||
       guard.mode === 'inspect';
 
-    // Do not reset a guard that is already investigating/inspecting this exact spot.
+    // Do not reset a guard already investigating this exact spot with equal/lower priority.
     if (
       activeInvestigation &&
       guard.investigateTarget &&
-      Math.hypot(guard.investigateTarget.x - nx, guard.investigateTarget.y - ny) < 24
+      Math.hypot(guard.investigateTarget.x - nx, guard.investigateTarget.y - ny) < 24 &&
+      incomingPriority <= (guard.responseProfile ? guard.responseProfile.priority : 3)
     ) {
       if (source !== 'footstep') {
         guard.hearingFlash = Math.max(guard.hearingFlash, 0.55);
@@ -3160,10 +3633,9 @@ function alertGuardsToNoise(nx, ny, noiseRadius, source = 'decoy') {
       continue;
     }
 
-    // Quiet/distant footsteps do not override an active decoy investigation.
-    if (activeInvestigation && guard.investigateSource) {
-      const currentPriority = NOISE_CONFIG.priorityBySource[guard.investigateSource] || 1;
-      if (incomingPriority < currentPriority && dist > guard.hearingRadius * 1.15) {
+    // Lower-priority sounds (footsteps, whisper) do not override higher-priority alarms.
+    if (activeInvestigation && guard.responseProfile) {
+      if (incomingPriority < guard.responseProfile.priority && dist > guard.hearingRadius * 1.15) {
         continue;
       }
     }
@@ -3174,27 +3646,30 @@ function alertGuardsToNoise(nx, ny, noiseRadius, source = 'decoy') {
 
     guard.investigateTarget = { x: nx, y: ny };
     guard.investigateSource = source;
+    guard.responseProfile = incomingProfile;
+    guard.inspectDurationCurrent = incomingProfile.inspectDuration;
     guard.alertPulse = 1.0;
     guard.hearingFlash = 1.0;
     guard.heardFrom = { x: nx, y: ny };
-    guard.heardLineTimer = source === 'footstep' ? 0.65 : 1.0;
+    guard.heardLineTimer = source === 'footstep' || source === 'whisper' ? 0.65 : 1.1;
 
     if (path && path.length > 0) {
       guard.investigatePath = path;
       guard.inspectTimer = 0;
-      // Pause briefly to snap toward the noise when interrupted from patrol/return.
       if (guard.mode === 'investigate') {
         guard.alertTimer = 0;
       } else {
         guard.mode = 'alert';
-        guard.alertTimer = GUARD_CONFIG.alertTurnDuration;
+        guard.alertTimer =
+          source === 'claxon' || source === 'bell'
+            ? 0.16
+            : GUARD_CONFIG.alertTurnDuration;
       }
     } else {
-      // Already on the noise tile (or adjacent): stop and inspect it directly.
       guard.mode = 'inspect';
       guard.alertTimer = 0;
       guard.investigatePath = [];
-      guard.inspectTimer = GUARD_CONFIG.inspectDuration;
+      guard.inspectTimer = incomingProfile.inspectDuration;
       guard.angle = Math.atan2(ny - guard.y, nx - guard.x);
     }
 
@@ -3253,9 +3728,10 @@ function updateDecoys(dt) {
     }
   }
   if (ammo.charges < DECOY_CONFIG.maxCharges) {
+    const rechargeTime = MAP.decoyRechargeTime || DECOY_CONFIG.rechargeTime;
     ammo.rechargeTimer += dt;
-    if (ammo.rechargeTimer >= DECOY_CONFIG.rechargeTime) {
-      ammo.rechargeTimer -= DECOY_CONFIG.rechargeTime;
+    if (ammo.rechargeTimer >= rechargeTime) {
+      ammo.rechargeTimer -= rechargeTime;
       ammo.charges += 1;
     }
   } else {
@@ -3348,10 +3824,11 @@ function updateDecoys(dt) {
             decoy.landingY,
             decoy.noiseRadius,
             decoy.noiseTier,
-            'decoy',
+            dStrength.id,
             dStrength.landLabel
           );
           checkDecoyTargets(decoy.landingX, decoy.landingY);
+          checkDistractionNodes(decoy.landingX, decoy.landingY);
           break;
         }
       }
@@ -3440,7 +3917,7 @@ function updateGuard(guard, dt) {
     if (guard.alertTimer <= 0) {
       guard.mode = guard.investigatePath.length > 0 ? 'investigate' : 'inspect';
       if (guard.mode === 'inspect') {
-        guard.inspectTimer = GUARD_CONFIG.inspectDuration;
+        guard.inspectTimer = guard.inspectDurationCurrent || GUARD_CONFIG.inspectDuration;
       }
     }
 
@@ -3453,7 +3930,7 @@ function updateGuard(guard, dt) {
     if (guard.investigatePath.length === 0) {
       if (guard.mode === 'investigate') {
         guard.mode = 'inspect';
-        guard.inspectTimer = GUARD_CONFIG.inspectDuration;
+        guard.inspectTimer = guard.inspectDurationCurrent || GUARD_CONFIG.inspectDuration;
       } else {
         guard.mode = 'patrol';
       }
@@ -3465,7 +3942,10 @@ function updateGuard(guard, dt) {
     const dx = wp.x - guard.x;
     const dy = wp.y - guard.y;
     const dist = Math.hypot(dx, dy);
-    const speed = guard.mode === 'investigate' ? GUARD_CONFIG.investigateSpeed : guard.speed;
+    const speed =
+      guard.mode === 'investigate'
+        ? getEffectiveGuardSpeed(guard, guard.responseProfile || SOUND_RESPONSES.chime)
+        : guard.speed;
     const step = speed * dt;
 
     if (dist <= Math.max(3, step)) {
@@ -3476,7 +3956,7 @@ function updateGuard(guard, dt) {
       if (guard.investigatePath.length === 0) {
         if (guard.mode === 'investigate') {
           guard.mode = 'inspect';
-          guard.inspectTimer = GUARD_CONFIG.inspectDuration;
+          guard.inspectTimer = guard.inspectDurationCurrent || GUARD_CONFIG.inspectDuration;
         } else {
           guard.mode = 'patrol';
         }
@@ -3497,7 +3977,7 @@ function updateGuard(guard, dt) {
       const diff = normalizeAngle(targetAngle - guard.angle);
       guard.angle += diff * (1 - Math.exp(-GUARD_CONFIG.turnSpeed * 1.8 * dt));
 
-      guard.walkPhase += dt * (guard.mode === 'investigate' ? 9.8 : 7.6);
+      guard.walkPhase += dt * (guard.mode === 'investigate' ? Math.max(7.2, speed * 0.1) : 7.6);
       const stepCycle = Math.floor(guard.walkPhase / Math.PI);
       if (stepCycle !== guard.prevStepCycle) {
         guard.prevStepCycle = stepCycle;
@@ -3510,7 +3990,7 @@ function updateGuard(guard, dt) {
     return;
   }
 
-  // Sweep flashlight back and forth over the decoy location before returning.
+  // Sweep flashlight back and forth over the sound location before returning.
   if (guard.mode === 'inspect') {
     guard.moving = false;
     guard.inspectTimer -= dt;
@@ -3518,11 +3998,12 @@ function updateGuard(guard, dt) {
     guard.prevStepCycle = Math.floor(guard.walkPhase / Math.PI);
 
     if (guard.investigateTarget) {
+      const sweepAmp = guard.responseProfile ? guard.responseProfile.sweepAmp : 0.65;
       const baseAngle = Math.atan2(
         guard.investigateTarget.y - guard.y,
         guard.investigateTarget.x - guard.x
       );
-      const sweep = Math.sin(guard.inspectTimer * 2.8) * 0.65;
+      const sweep = Math.sin(guard.inspectTimer * (sweepAmp > 0.78 ? 4.1 : 2.8)) * sweepAmp;
       const diff = normalizeAngle(baseAngle + sweep - guard.angle);
       guard.angle += diff * (1 - Math.exp(-GUARD_CONFIG.turnSpeed * dt));
     }
@@ -3715,22 +4196,107 @@ function resolveSpriteCollisions(dt) {
 
 function checkDecoyTargets(x, y) {
   for (const target of state.targets) {
-    if (target.hit) {
+    if (target.hit && (!target.pairGroup || target.locked)) {
       continue;
     }
     const dist = Math.hypot(x - target.x, y - target.y);
-    if (dist <= target.radius + 14) {
-      target.hit = true;
-      target.hitFlash = 1.0;
-      const gate = state.gates.find((g) => g.id === target.gateId);
-      if (gate) {
-        gate.unlocked = true;
-        showBanner(`${gate.label.toUpperCase()} UNLOCKED — Proceed to Exit`, '#5eead4', 2.8);
+    if (dist > target.radius + 14) {
+      continue;
+    }
+
+    target.hit = true;
+    target.hitFlash = 1.0;
+
+    if (target.pairGroup) {
+      target.timer = target.timeLimit;
+      const groupTargets = state.targets.filter((t) => t.pairGroup === target.pairGroup);
+      const allActive = groupTargets.every((t) => t.hit);
+      if (allActive) {
+        for (const gt of groupTargets) {
+          gt.locked = true;
+          gt.timer = 0;
+        }
+        const gate = state.gates.find((g) => g.id === target.gateId);
+        if (gate) {
+          gate.unlocked = true;
+          showBanner(`${gate.label.toUpperCase()} UNLOCKED — Proceed to Exit`, '#34d399', 2.8);
+        }
+        spawnContactFlash(target.x, target.y, '52, 211, 153', 48);
+        playDecoySound('land', 'high');
+      } else {
+        showBanner(
+          `${target.label.toUpperCase()} ACTIVE — Hit Pair Within ${target.timeLimit.toFixed(0)}s!`,
+          '#fbbf24',
+          2.2
+        );
+        spawnContactFlash(target.x, target.y, '251, 191, 36', 38);
+        playDecoySound('land', 'medium');
       }
-      spawnContactFlash(target.x, target.y, '52, 211, 153', 44);
-      playDecoySound('land', 'low');
+      continue;
+    }
+
+    const gate = state.gates.find((g) => g.id === target.gateId);
+    if (gate) {
+      gate.unlocked = true;
+      showBanner(`${gate.label.toUpperCase()} UNLOCKED — Proceed to Exit`, '#5eead4', 2.8);
+    }
+    spawnContactFlash(target.x, target.y, '52, 211, 153', 44);
+    playDecoySound('land', 'low');
+  }
+}
+
+function checkDistractionNodes(x, y) {
+  for (const node of state.distractionNodes) {
+    if (node.cooldown > 0) {
+      continue;
+    }
+    if (Math.hypot(x - node.x, y - node.y) > node.triggerRadius) {
+      continue;
+    }
+
+    node.cooldown = node.cooldownDuration;
+    node.pulse = 1.0;
+
+    if (node.type === 'steam') {
+      // Spawn a vision-blocking steam cloud while drawing nearby guards to the hiss.
+      state.steamClouds.push({
+        x: node.x,
+        y: node.y,
+        radius: 76,
+        life: 0,
+        duration: 4.5,
+      });
+      generateNoise(node.x, node.y, node.noiseRadius, node.tier, 'steam', 'STEAM HISS');
+      showBanner('STEAM VALVE — Smoke Blocks Sight!', '#67e8f9', 2.0);
+    } else if (node.type === 'bell') {
+      generateNoise(node.x, node.y, node.noiseRadius, node.tier, 'bell', 'ALARM BELL!');
+      showBanner('ALARM BELL — Guards Rushing!', '#fde047', 2.0);
+    } else if (node.type === 'speaker') {
+      generateNoise(node.x, node.y, node.noiseRadius, node.tier, 'speaker', 'PA BROADCAST!');
+      showBanner('PA SPEAKER — Long-Range Pull!', '#c084fc', 2.0);
     }
   }
+}
+
+function isLineBlockedBySteam(ax, ay, bx, by) {
+  if (state.steamClouds.length === 0) {
+    return false;
+  }
+  const abx = bx - ax;
+  const aby = by - ay;
+  const lenSq = abx * abx + aby * aby;
+  for (const cloud of state.steamClouds) {
+    const t =
+      lenSq > 1e-6
+        ? Math.max(0, Math.min(1, ((cloud.x - ax) * abx + (cloud.y - ay) * aby) / lenSq))
+        : 0;
+    const cx = ax + abx * t;
+    const cy = ay + aby * t;
+    if (Math.hypot(cloud.x - cx, cloud.y - cy) <= cloud.radius * 0.85) {
+      return true;
+    }
+  }
+  return false;
 }
 
 function updateDynamicLevelElements(dt) {
@@ -3740,6 +4306,27 @@ function updateDynamicLevelElements(dt) {
 
   for (const t of state.targets) {
     t.hitFlash = Math.max(0, t.hitFlash - dt * 1.6);
+    if (t.pairGroup && t.hit && !t.locked) {
+      t.timer -= dt;
+      if (t.timer <= 0) {
+        t.hit = false;
+        t.timer = 0;
+        showBanner('SWITCH TIMED OUT — Retry Timed Pair', '#fb7185', 1.8);
+      }
+    }
+  }
+
+  for (const node of state.distractionNodes) {
+    node.cooldown = Math.max(0, node.cooldown - dt);
+    node.pulse = Math.max(0, node.pulse - dt * 1.2);
+  }
+
+  for (let i = state.steamClouds.length - 1; i >= 0; i -= 1) {
+    const c = state.steamClouds[i];
+    c.life += dt;
+    if (c.life >= c.duration) {
+      state.steamClouds.splice(i, 1);
+    }
   }
 
   // Smoothly slide open unlocked security gates.
@@ -3749,14 +4336,20 @@ function updateDynamicLevelElements(dt) {
     }
   }
 
-  // Oscillate moving blockers smoothly on recessed floor tracks.
+  // Oscillate vertical and horizontal moving blockers smoothly on floor tracks.
   for (const b of state.blockers) {
-    const prevY = b.y;
     const t = 0.5 + 0.5 * Math.sin(state.elapsed * b.freq + b.phase);
-    b.y = b.minY + t * (b.maxY - b.minY);
-    b.vy = dt > 0 ? (b.y - prevY) / dt : 0;
+    if (b.axis === 'h') {
+      const prevX = b.x;
+      b.x = b.minX + t * (b.maxX - b.minX);
+      b.vx = dt > 0 ? (b.x - prevX) / dt : 0;
+    } else {
+      const prevY = b.y;
+      b.y = b.minY + t * (b.maxY - b.minY);
+      b.vy = dt > 0 ? (b.y - prevY) / dt : 0;
+    }
 
-    // Gently push player aside perpendicular to the blocker if it grazes them.
+    // Gently push player aside if the moving obstacle grazes them.
     const res = resolveCircleRectCollision(
       state.player.x,
       state.player.y,
@@ -3804,7 +4397,9 @@ function updateDynamicLevelElements(dt) {
           ? 'STAGE 01 COMPLETE  —  Press Enter or 2 for Stage 02'
           : currentLevelIndex === 1
             ? 'STAGE 02 COMPLETE  —  Press Enter or 3 for Stage 03'
-            : 'STAGE 03 COMPLETE  —  Press Enter or 1 to Replay';
+            : currentLevelIndex === 2
+              ? 'STAGE 03 COMPLETE  —  Press Enter or 4 for Stage 04'
+              : 'STAGE 04 COMPLETE  —  All Stages Clear! Press Enter or 1 to Replay';
       showBanner(nextMsg, '#34d399', 999);
       playDecoySound('land', 'high');
     }
@@ -3842,7 +4437,7 @@ function updateGuardSight(dt) {
         continue;
       }
       const ray = castWallRay(guard.x, guard.y, angleToPlayer, dist);
-      if (ray.dist >= dist - p.radius * 0.6) {
+      if (ray.dist >= dist - p.radius * 0.6 && !isLineBlockedBySteam(guard.x, guard.y, p.x, p.y)) {
         seenByGuard = guard;
         break;
       }
@@ -4119,10 +4714,22 @@ function renderDecoyAimPreview() {
   }
 
   // Compact throw distance + strength label beside landing spot (40px = 1.0m)
-  const meters = (sim.dist / GAME_CONFIG.tileSize).toFixed(1);
-  const tag = sim.clamped
-    ? `${strength.label} ${meters}m MAX`
-    : `${strength.label} ${meters}m`;
+  let tag = sim.clamped
+    ? `${strength.label} ${(sim.dist / GAME_CONFIG.tileSize).toFixed(1)}m MAX`
+    : `${strength.label} ${(sim.dist / GAME_CONFIG.tileSize).toFixed(1)}m`;
+
+  // Highlight if this throw triggers an interactive distraction fixture.
+  for (const node of state.distractionNodes) {
+    if (node.cooldown <= 0 && Math.hypot(sim.landingX - node.x, sim.landingY - node.y) <= node.triggerRadius) {
+      tag = `TRIGGER: ${node.label.toUpperCase()}`;
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.75)';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.arc(node.x, node.y, node.triggerRadius, 0, Math.PI * 2);
+      ctx.stroke();
+      break;
+    }
+  }
   ctx.font = '600 10px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'top';
@@ -4440,6 +5047,86 @@ function renderGuardHearingRadii() {
   ctx.restore();
 }
 
+function renderDistractionNodes() {
+  if (state.distractionNodes.length === 0) {
+    return;
+  }
+
+  ctx.save();
+  for (const node of state.distractionNodes) {
+    const ready = node.cooldown <= 0;
+    const color =
+      node.type === 'bell'
+        ? '#fde047'
+        : node.type === 'steam'
+          ? '#67e8f9'
+          : '#c084fc';
+
+    ctx.globalAlpha = ready ? 1 : 0.45;
+
+    // Trigger zone ring
+    ctx.strokeStyle = color;
+    ctx.lineWidth = 1.4;
+    ctx.setLineDash([4, 4]);
+    ctx.beginPath();
+    ctx.arc(node.x, node.y, 18 + node.pulse * 8, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    // Fixture housing
+    ctx.fillStyle = '#0f172a';
+    ctx.strokeStyle = color;
+    ctx.lineWidth = 1.8;
+    ctx.beginPath();
+    ctx.arc(node.x, node.y, 13, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+
+    // Crisp symbol per sound fixture type
+    ctx.fillStyle = color;
+    ctx.font = '700 12px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    const sym = node.type === 'bell' ? '!' : node.type === 'steam' ? '~' : '♪';
+    ctx.fillText(sym, node.x, node.y + 0.5);
+
+    // Cooldown progress arc after activation
+    if (!ready && node.cooldownDuration > 0) {
+      const frac = 1 - node.cooldown / node.cooldownDuration;
+      ctx.globalAlpha = 0.85;
+      ctx.strokeStyle = color;
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(node.x, node.y, 16, -Math.PI / 2, -Math.PI / 2 + frac * Math.PI * 2);
+      ctx.stroke();
+    }
+  }
+  ctx.restore();
+}
+
+function renderSteamClouds() {
+  if (state.steamClouds.length === 0) {
+    return;
+  }
+  ctx.save();
+  for (const c of state.steamClouds) {
+    const t = c.life / c.duration;
+    const grow = Math.min(1, c.life / 0.4);
+    const fade = t > 0.72 ? 1 - (t - 0.72) / 0.28 : 1;
+    const r = c.radius * (0.45 + grow * 0.55);
+
+    const grad = ctx.createRadialGradient(c.x, c.y, 8, c.x, c.y, r);
+    grad.addColorStop(0, `rgba(207, 250, 254, ${(0.52 * fade).toFixed(3)})`);
+    grad.addColorStop(0.65, `rgba(103, 232, 249, ${(0.28 * fade).toFixed(3)})`);
+    grad.addColorStop(1, 'rgba(103, 232, 249, 0)');
+    ctx.fillStyle = grad;
+    ctx.beginPath();
+    ctx.arc(c.x, c.y, r, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.restore();
+}
+
 function renderTargets() {
   if (state.targets.length === 0) {
     return;
@@ -4447,31 +5134,74 @@ function renderTargets() {
 
   const pulse = (Math.sin(state.elapsed * 3.4) + 1) / 2;
   ctx.save();
-  for (const t of state.targets) {
-    const colorRgb = t.hit ? '52, 211, 153' : '251, 191, 36';
 
-    // Outer pulsing target ring
-    ctx.strokeStyle = `rgba(${colorRgb}, ${(t.hit ? 0.45 : 0.35 + pulse * 0.45).toFixed(3)})`;
-    ctx.fillStyle = `rgba(${colorRgb}, ${(t.hit ? 0.14 : 0.08 + pulse * 0.08).toFixed(3)})`;
+  // Draw glowing conduit link line between paired timed switches.
+  const pairSeen = new Set();
+  for (const t of state.targets) {
+    if (!t.pairGroup || pairSeen.has(t.pairGroup)) continue;
+    pairSeen.add(t.pairGroup);
+    const peers = state.targets.filter((p) => p.pairGroup === t.pairGroup);
+    if (peers.length === 2) {
+      const bothLocked = peers[0].locked && peers[1].locked;
+      const anyHit = peers[0].hit || peers[1].hit;
+      ctx.strokeStyle = bothLocked
+        ? 'rgba(52, 211, 153, 0.55)'
+        : anyHit
+          ? 'rgba(251, 191, 36, 0.55)'
+          : 'rgba(148, 163, 184, 0.2)';
+      ctx.lineWidth = 2;
+      ctx.setLineDash([7, 7]);
+      ctx.beginPath();
+      ctx.moveTo(peers[0].x, peers[0].y);
+      ctx.lineTo(peers[1].x, peers[1].y);
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
+  }
+
+  for (const t of state.targets) {
+    const colorRgb = t.locked
+      ? '52, 211, 153'
+      : t.hit
+        ? '125, 211, 252'
+        : '251, 191, 36';
+
+    ctx.strokeStyle = `rgba(${colorRgb}, ${(t.hit ? 0.55 : 0.35 + pulse * 0.45).toFixed(3)})`;
+    ctx.fillStyle = `rgba(${colorRgb}, ${(t.hit ? 0.16 : 0.08 + pulse * 0.08).toFixed(3)})`;
     ctx.lineWidth = 2;
     ctx.beginPath();
     ctx.arc(t.x, t.y, t.radius + (t.hit ? 0 : pulse * 4), 0, Math.PI * 2);
     ctx.fill();
     ctx.stroke();
 
-    // Inner bullseye ring
+    // Countdown ring for timed paired switches
+    if (t.pairGroup && t.hit && !t.locked && t.timeLimit > 0) {
+      const frac = Math.max(0, t.timer / t.timeLimit);
+      ctx.strokeStyle = frac < 0.3 ? '#fb7185' : '#fde047';
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.arc(t.x, t.y, t.radius + 6, -Math.PI / 2, -Math.PI / 2 + frac * Math.PI * 2);
+      ctx.stroke();
+    }
+
     ctx.strokeStyle = `rgba(${colorRgb}, 0.78)`;
     ctx.lineWidth = 1.6;
     ctx.beginPath();
     ctx.arc(t.x, t.y, t.radius * 0.55, 0, Math.PI * 2);
     ctx.stroke();
 
-    // Center mark
-    ctx.fillStyle = t.hit ? '#6ee7b7' : '#fde68a';
-    ctx.font = '700 13px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+    ctx.fillStyle = t.locked ? '#6ee7b7' : t.hit ? '#bae6fd' : '#fde68a';
+    ctx.font = '700 12px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText(t.hit ? '✓' : '◎', t.x, t.y + 0.5);
+    const centerText = t.locked
+      ? '✓'
+      : t.hit && t.timeLimit > 0
+        ? `${t.timer.toFixed(1)}s`
+        : t.hit
+          ? '✓'
+          : '◎';
+    ctx.fillText(centerText, t.x, t.y + 0.5);
   }
   ctx.restore();
 }
@@ -4506,15 +5236,22 @@ function renderBlockersAndGates() {
     );
 
     // Direction LED indicator pointing toward current motion
-    const dir = b.vy >= 0 ? 1 : -1;
     const cx = b.x + b.rw / 2;
     const cy = b.y + b.rh / 2;
     ctx.strokeStyle = accent;
     ctx.lineWidth = 2;
     ctx.beginPath();
-    ctx.moveTo(cx - 6, cy - dir * 4);
-    ctx.lineTo(cx, cy + dir * 4);
-    ctx.lineTo(cx + 6, cy - dir * 4);
+    if (b.axis === 'h') {
+      const dir = b.vx >= 0 ? 1 : -1;
+      ctx.moveTo(cx - dir * 4, cy - 6);
+      ctx.lineTo(cx + dir * 4, cy);
+      ctx.lineTo(cx - dir * 4, cy + 6);
+    } else {
+      const dir = b.vy >= 0 ? 1 : -1;
+      ctx.moveTo(cx - 6, cy - dir * 4);
+      ctx.lineTo(cx, cy + dir * 4);
+      ctx.lineTo(cx + 6, cy - dir * 4);
+    }
     ctx.stroke();
   }
 
@@ -4792,6 +5529,8 @@ function renderGuards() {
       guard.mode === 'return'
     ) {
       const isReturn = guard.mode === 'return';
+      const prof = guard.responseProfile || SOUND_RESPONSES.chime;
+      const badgeStroke = isReturn ? '#94a3b8' : prof.badgeColor;
       const floatY = Math.sin(state.elapsed * (isReturn ? 3.5 : 6) + guard.ledPhase) * 1.8;
       const scale = 1 + guard.alertPulse * 0.35;
       ctx.save();
@@ -4799,28 +5538,29 @@ function renderGuards() {
       ctx.scale(scale, scale);
 
       ctx.fillStyle = '#0f172a';
-      ctx.strokeStyle = isReturn ? '#94a3b8' : '#fb923c';
+      ctx.strokeStyle = badgeStroke;
       ctx.lineWidth = 1.5;
       ctx.beginPath();
-      ctx.arc(0, 0, 8.5, 0, Math.PI * 2);
+      ctx.arc(0, 0, 8.8, 0, Math.PI * 2);
       ctx.fill();
       ctx.stroke();
 
       // Shrinking radial timer ring while inspecting a noise source
-      if (guard.mode === 'inspect' && GUARD_CONFIG.inspectDuration > 0) {
-        const frac = Math.max(0, guard.inspectTimer / GUARD_CONFIG.inspectDuration);
-        ctx.strokeStyle = '#fde68a';
+      const inspectTotal = guard.inspectDurationCurrent || GUARD_CONFIG.inspectDuration;
+      if (guard.mode === 'inspect' && inspectTotal > 0) {
+        const frac = Math.max(0, guard.inspectTimer / inspectTotal);
+        ctx.strokeStyle = badgeStroke;
         ctx.lineWidth = 2.2;
         ctx.beginPath();
-        ctx.arc(0, 0, 11.2, -Math.PI / 2, -Math.PI / 2 + frac * Math.PI * 2);
+        ctx.arc(0, 0, 11.4, -Math.PI / 2, -Math.PI / 2 + frac * Math.PI * 2);
         ctx.stroke();
       }
 
-      ctx.fillStyle = isReturn ? '#cbd5e1' : '#fed7aa';
-      ctx.font = '700 12px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+      ctx.fillStyle = isReturn ? '#cbd5e1' : badgeStroke;
+      ctx.font = '700 11px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.fillText(isReturn ? '↩' : '?', 0, 0.5);
+      ctx.fillText(isReturn ? '↩' : prof.badge, 0, 0.5);
       ctx.restore();
     }
   }
@@ -4944,7 +5684,7 @@ function renderBezelHud(hoverText) {
   // Top outer wall bezel: stage title & compact environment legend
   ctx.textAlign = 'left';
   ctx.fillStyle = '#e2e8f0';
-  ctx.fillText(`${MAP.title}   [1-3: Stage  Q: Noise  R: Reset]`, 20, 15);
+  ctx.fillText(`${MAP.title}   [1-4: Stage  Q: Noise  R: Reset]`, 20, 15);
 
   const legend = [
     { label: 'WALL', color: '#253247' },
@@ -5016,7 +5756,7 @@ function renderBezelHud(hoverText) {
       ctx.stroke();
       // Subtle radial fill cue on the currently recharging pip
       if (i === state.decoyAmmo.charges && state.decoyAmmo.rechargeTimer > 0) {
-        const frac = state.decoyAmmo.rechargeTimer / DECOY_CONFIG.rechargeTime;
+        const frac = state.decoyAmmo.rechargeTimer / (MAP.decoyRechargeTime || DECOY_CONFIG.rechargeTime);
         ctx.strokeStyle = '#f59e0b';
         ctx.beginPath();
         ctx.arc(cx, cy, 3.6, -Math.PI / 2, -Math.PI / 2 + frac * Math.PI * 2);
@@ -5107,12 +5847,14 @@ function render() {
 
   renderDynamicDetails();
   renderTargets();
+  renderDistractionNodes();
   renderNoiseEvents();
   renderFootstepRipples();
   renderGuardHearingRadii();
   renderDecoyAimPreview();
   renderGuardCones();
   renderBlockersAndGates();
+  renderSteamClouds();
   renderDecoys();
   renderGuards();
   renderPlayer();
