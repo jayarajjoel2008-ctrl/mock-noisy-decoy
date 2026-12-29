@@ -433,6 +433,7 @@ const state = {
     cooldown: 0,
   },
   decoys: [],
+  noiseEvents: [],
   guards: createGuards(),
   ripples: [],
   input: {
@@ -1786,6 +1787,39 @@ function findTilePath(startCol, startRow, goalCol, goalRow) {
   return path;
 }
 
+function generateNoise(x, y, radius, tier, source = 'decoy') {
+  const isBounce = source === 'bounce';
+  const isPulse = source === 'pulse';
+  const label = isBounce
+    ? 'CLINK'
+    : tier === 'high'
+      ? 'LOUD CLANG'
+      : tier === 'low'
+        ? 'SOFT THUD'
+        : 'CLANG';
+
+  if (!isPulse) {
+    state.noiseEvents.push({
+      x,
+      y,
+      radius,
+      tier,
+      source,
+      label,
+      life: 0,
+      duration: isBounce ? 0.65 : tier === 'high' ? 1.55 : 1.25,
+    });
+  }
+
+  spawnNoiseRing(x, y, radius, tier, isBounce);
+  alertGuardsToNoise(x, y, radius);
+  if (isBounce) {
+    playDecoySound('bounce', tier);
+  } else {
+    playDecoySound('land', tier);
+  }
+}
+
 function alertGuardsToNoise(nx, ny, noiseRadius) {
   const s = GAME_CONFIG.tileSize;
   const goalCol = Math.floor(nx / s);
@@ -1794,6 +1828,15 @@ function alertGuardsToNoise(nx, ny, noiseRadius) {
   for (const guard of state.guards) {
     const dist = Math.hypot(guard.x - nx, guard.y - ny);
     if (dist > noiseRadius) {
+      continue;
+    }
+
+    // Do not reset a guard that is already investigating or inspecting this exact spot.
+    if (
+      (guard.mode === 'investigate' || guard.mode === 'inspect') &&
+      guard.investigateTarget &&
+      Math.hypot(guard.investigateTarget.x - nx, guard.investigateTarget.y - ny) < 24
+    ) {
       continue;
     }
 
@@ -1872,8 +1915,7 @@ function updateDecoys(dt) {
       if (bounced && decoy.bounces < 2) {
         decoy.bounces += 1;
         decoy.vz *= 0.65;
-        spawnNoiseRing(decoy.x, decoy.y, DECOY_CONFIG.wallBounceNoise, 'medium', true);
-        playDecoySound('bounce', 'medium');
+        generateNoise(decoy.x, decoy.y, DECOY_CONFIG.wallBounceNoise, 'medium', 'bounce');
       }
 
       decoy.vz -= decoy.gravity * dt;
@@ -1885,25 +1927,37 @@ function updateDecoys(dt) {
         decoy.vy = 0;
         decoy.vz = 0;
         decoy.phase = 'active';
-        decoy.noiseTier = getFloorNoiseTier(decoy.x, decoy.y);
+        decoy.landingX = decoy.x;
+        decoy.landingY = decoy.y;
+        decoy.noiseTier = getFloorNoiseTier(decoy.landingX, decoy.landingY);
         decoy.noiseRadius = DECOY_CONFIG.noiseRadiusByTier[decoy.noiseTier];
         decoy.pulseTimer = 0;
         decoy.pulsesLeft = DECOY_CONFIG.pulseCount - 1;
 
-        spawnNoiseRing(decoy.x, decoy.y, decoy.noiseRadius, decoy.noiseTier, false);
-        alertGuardsToNoise(decoy.x, decoy.y, decoy.noiseRadius);
-        playDecoySound('land', decoy.noiseTier);
+        generateNoise(
+          decoy.landingX,
+          decoy.landingY,
+          decoy.noiseRadius,
+          decoy.noiseTier,
+          'decoy'
+        );
       }
       continue;
     }
 
-    // Active distraction lure emitting follow-up acoustic rings.
+    // Active distraction lure emitting follow-up acoustic rings at landing position.
     decoy.activeTimer += dt;
     decoy.pulseTimer += dt;
     if (decoy.pulsesLeft > 0 && decoy.pulseTimer >= DECOY_CONFIG.pulseInterval) {
       decoy.pulseTimer = 0;
       decoy.pulsesLeft -= 1;
-      spawnNoiseRing(decoy.x, decoy.y, decoy.noiseRadius * 0.85, decoy.noiseTier, false);
+      generateNoise(
+        decoy.landingX,
+        decoy.landingY,
+        decoy.noiseRadius * 0.85,
+        decoy.noiseTier,
+        'pulse'
+      );
     }
 
     if (decoy.activeTimer >= DECOY_CONFIG.activeDuration) {
@@ -2104,6 +2158,14 @@ function update(dt) {
   updateDecoys(dt);
   for (const guard of state.guards) {
     updateGuard(guard, dt);
+  }
+
+  for (let i = state.noiseEvents.length - 1; i >= 0; i -= 1) {
+    const ev = state.noiseEvents[i];
+    ev.life += dt;
+    if (ev.life >= ev.duration) {
+      state.noiseEvents.splice(i, 1);
+    }
   }
 
   for (let i = state.ripples.length - 1; i >= 0; i -= 1) {
@@ -2857,6 +2919,63 @@ function renderBezelHud(hoverText) {
   ctx.restore();
 }
 
+function renderNoiseEvents() {
+  if (state.noiseEvents.length === 0) {
+    return;
+  }
+
+  ctx.save();
+  ctx.font = '700 10px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'bottom';
+
+  for (const ev of state.noiseEvents) {
+    const t = ev.life / ev.duration;
+    const fade = 1 - t;
+    const isBounce = ev.source === 'bounce';
+    const colorRgb = isBounce
+      ? '148, 163, 184'
+      : ev.tier === 'high'
+        ? '245, 158, 11'
+        : ev.tier === 'low'
+          ? '125, 211, 252'
+          : '251, 191, 36';
+
+    // Fading acoustic range boundary showing exact hearing footprint
+    if (!isBounce) {
+      ctx.strokeStyle = `rgba(${colorRgb}, ${(0.22 * fade).toFixed(3)})`;
+      ctx.fillStyle = `rgba(${colorRgb}, ${(0.04 * fade).toFixed(3)})`;
+      ctx.lineWidth = 1.25;
+      ctx.setLineDash([5, 7]);
+      ctx.beginPath();
+      ctx.arc(ev.x, ev.y, ev.radius, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
+
+    // Landing epicenter ping crosshair
+    const arm = 7 + t * 5;
+    ctx.strokeStyle = `rgba(${colorRgb}, ${(0.7 * fade).toFixed(3)})`;
+    ctx.lineWidth = 1.3;
+    ctx.beginPath();
+    ctx.moveTo(ev.x - arm, ev.y);
+    ctx.lineTo(ev.x - 3, ev.y);
+    ctx.moveTo(ev.x + 3, ev.y);
+    ctx.lineTo(ev.x + arm, ev.y);
+    ctx.moveTo(ev.x, ev.y - arm);
+    ctx.lineTo(ev.x, ev.y - 3);
+    ctx.moveTo(ev.x, ev.y + 3);
+    ctx.lineTo(ev.x, ev.y + arm);
+    ctx.stroke();
+
+    // Brief rising acoustic cue above the landing point
+    ctx.fillStyle = `rgba(${colorRgb}, ${(0.92 * fade).toFixed(3)})`;
+    ctx.fillText(ev.label, ev.x, ev.y - 12 - t * 18);
+  }
+  ctx.restore();
+}
+
 function render() {
   // Blit cached static environment 1:1 in backing pixels for crispness and speed.
   ctx.save();
@@ -2865,6 +2984,7 @@ function render() {
   ctx.restore();
 
   renderDynamicDetails();
+  renderNoiseEvents();
   renderFootstepRipples();
   renderDecoyAimPreview();
   renderGuardCones();
