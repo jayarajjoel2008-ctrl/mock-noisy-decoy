@@ -24,6 +24,7 @@ const PLAYER_CONFIG = {
 const GUARD_CONFIG = {
   radius: 14,
   turnSpeed: 6.5,
+  alertTurnDuration: 0.28,
   investigateSpeed: 96,
   inspectDuration: 2.8,
   hearingRadius: 56, // ~1.4m base noise detection radius around each guard
@@ -419,6 +420,7 @@ function createGuards() {
       investigatePath: [],
       investigateTarget: null,
       investigateSource: null,
+      alertTimer: 0,
       inspectTimer: 0,
       alertPulse: 0,
       hearingRadius: GUARD_CONFIG.hearingRadius,
@@ -2110,7 +2112,10 @@ function alertGuardsToNoise(nx, ny, noiseRadius, source = 'decoy') {
     }
 
     const dist = Math.hypot(guard.x - nx, guard.y - ny);
-    const activeInvestigation = guard.mode === 'investigate' || guard.mode === 'inspect';
+    const activeInvestigation =
+      guard.mode === 'alert' ||
+      guard.mode === 'investigate' ||
+      guard.mode === 'inspect';
 
     // Do not reset a guard that is already investigating/inspecting this exact spot.
     if (
@@ -2144,12 +2149,19 @@ function alertGuardsToNoise(nx, ny, noiseRadius, source = 'decoy') {
     guard.heardLineTimer = source === 'footstep' ? 0.65 : 1.0;
 
     if (path && path.length > 0) {
-      guard.mode = 'investigate';
       guard.investigatePath = path;
       guard.inspectTimer = 0;
+      // Pause briefly to snap toward the noise when interrupted from patrol/return.
+      if (guard.mode === 'investigate') {
+        guard.alertTimer = 0;
+      } else {
+        guard.mode = 'alert';
+        guard.alertTimer = GUARD_CONFIG.alertTurnDuration;
+      }
     } else {
       // Already on the noise tile (or adjacent): stop and inspect it directly.
       guard.mode = 'inspect';
+      guard.alertTimer = 0;
       guard.investigatePath = [];
       guard.inspectTimer = GUARD_CONFIG.inspectDuration;
       guard.angle = Math.atan2(ny - guard.y, nx - guard.x);
@@ -2159,6 +2171,37 @@ function alertGuardsToNoise(nx, ny, noiseRadius, source = 'decoy') {
   }
 
   return heard;
+}
+
+function findBestReturnWaypoint(guard) {
+  const s = GAME_CONFIG.tileSize;
+  const startCol = Math.floor(guard.x / s);
+  const startRow = Math.floor(guard.y / s);
+  let bestIndex = guard.waypointIndex;
+  let bestPath = null;
+  let bestScore = Infinity;
+
+  for (let i = 0; i < guard.waypoints.length; i += 1) {
+    const wp = guard.waypoints[i];
+    const path = findTilePath(
+      startCol,
+      startRow,
+      Math.floor(wp.x / s),
+      Math.floor(wp.y / s)
+    );
+    if (!path) {
+      continue;
+    }
+    // Slightly prefer the guard's original waypoint on ties to keep route flow steady.
+    const score = path.length - (i === guard.waypointIndex ? 0.25 : 0);
+    if (score < bestScore) {
+      bestScore = score;
+      bestIndex = i;
+      bestPath = path;
+    }
+  }
+
+  return { index: bestIndex, path: bestPath };
 }
 
 function updateDecoys(dt) {
@@ -2308,6 +2351,33 @@ function updateGuard(guard, dt) {
     }
   }
 
+  // Brief reaction beat: stop and turn toward the sound source before marching.
+  if (guard.mode === 'alert') {
+    guard.moving = false;
+    guard.alertTimer -= dt;
+    guard.walkPhase *= 0.85;
+    guard.prevStepCycle = Math.floor(guard.walkPhase / Math.PI);
+
+    if (guard.investigateTarget) {
+      const targetAngle = Math.atan2(
+        guard.investigateTarget.y - guard.y,
+        guard.investigateTarget.x - guard.x
+      );
+      const diff = normalizeAngle(targetAngle - guard.angle);
+      guard.angle += diff * (1 - Math.exp(-GUARD_CONFIG.turnSpeed * 2.6 * dt));
+    }
+
+    if (guard.alertTimer <= 0) {
+      guard.mode = guard.investigatePath.length > 0 ? 'investigate' : 'inspect';
+      if (guard.mode === 'inspect') {
+        guard.inspectTimer = GUARD_CONFIG.inspectDuration;
+      }
+    }
+
+    updateGuardCone(guard);
+    return;
+  }
+
   // Move along a BFS path during 'investigate' or 'return' modes.
   if (guard.mode === 'investigate' || guard.mode === 'return') {
     if (guard.investigatePath.length === 0) {
@@ -2388,21 +2458,16 @@ function updateGuard(guard, dt) {
     }
 
     if (guard.inspectTimer <= 0) {
-      const s = GAME_CONFIG.tileSize;
-      const homeWp = guard.waypoints[guard.waypointIndex];
-      const returnPath = findTilePath(
-        Math.floor(guard.x / s),
-        Math.floor(guard.y / s),
-        Math.floor(homeWp.x / s),
-        Math.floor(homeWp.y / s)
-      );
+      const best = findBestReturnWaypoint(guard);
       guard.investigateTarget = null;
       guard.investigateSource = null;
-      if (returnPath && returnPath.length > 0) {
+      guard.waypointIndex = best.index;
+      if (best.path && best.path.length > 0) {
         guard.mode = 'return';
-        guard.investigatePath = returnPath;
+        guard.investigatePath = best.path;
       } else {
         guard.mode = 'patrol';
+        guard.investigatePath = [];
       }
     }
 
@@ -2971,7 +3036,10 @@ function renderGuardHearingRadii() {
   ctx.save();
   for (const guard of state.guards) {
     const flash = guard.hearingFlash;
-    const isActive = guard.mode === 'investigate' || guard.mode === 'inspect';
+    const isActive =
+      guard.mode === 'alert' ||
+      guard.mode === 'investigate' ||
+      guard.mode === 'inspect';
 
     // Subtle dashed noise detection radius around each guard (flares on detection).
     ctx.strokeStyle =
@@ -3002,6 +3070,34 @@ function renderGuardHearingRadii() {
       ctx.lineTo(guard.x, guard.y);
       ctx.stroke();
     }
+
+    // Breadcrumb AI path when redirecting to a noise or returning to patrol.
+    if (
+      (guard.mode === 'alert' || guard.mode === 'investigate' || guard.mode === 'return') &&
+      guard.investigatePath.length > 0
+    ) {
+      const isReturn = guard.mode === 'return';
+      ctx.strokeStyle = isReturn
+        ? 'rgba(148, 163, 184, 0.28)'
+        : 'rgba(251, 146, 60, 0.34)';
+      ctx.lineWidth = 1.3;
+      ctx.setLineDash(isReturn ? [3, 6] : [5, 5]);
+      ctx.beginPath();
+      ctx.moveTo(guard.x, guard.y);
+      for (const wp of guard.investigatePath) {
+        ctx.lineTo(wp.x, wp.y);
+      }
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      const goal = guard.investigatePath[guard.investigatePath.length - 1];
+      ctx.fillStyle = isReturn
+        ? 'rgba(148, 163, 184, 0.48)'
+        : 'rgba(251, 146, 60, 0.65)';
+      ctx.beginPath();
+      ctx.arc(goal.x, goal.y, 3.2, 0, Math.PI * 2);
+      ctx.fill();
+    }
   }
   ctx.setLineDash([]);
   ctx.restore();
@@ -3015,7 +3111,10 @@ function renderGuardCones() {
       continue;
     }
 
-    const investigating = guard.mode === 'investigate' || guard.mode === 'inspect';
+    const investigating =
+      guard.mode === 'alert' ||
+      guard.mode === 'investigate' ||
+      guard.mode === 'inspect';
     const grad = ctx.createRadialGradient(
       guard.x,
       guard.y,
@@ -3203,26 +3302,43 @@ function renderGuards() {
 
     ctx.restore();
 
-    // Floating '?' indicator when investigating or inspecting a noise decoy
-    if (guard.mode === 'investigate' || guard.mode === 'inspect') {
-      const floatY = Math.sin(state.elapsed * 6 + guard.ledPhase) * 2;
+    // Floating AI state badge above guard ('?' alert/investigate, countdown on inspect, '↩' return)
+    if (
+      guard.mode === 'alert' ||
+      guard.mode === 'investigate' ||
+      guard.mode === 'inspect' ||
+      guard.mode === 'return'
+    ) {
+      const isReturn = guard.mode === 'return';
+      const floatY = Math.sin(state.elapsed * (isReturn ? 3.5 : 6) + guard.ledPhase) * 1.8;
       const scale = 1 + guard.alertPulse * 0.35;
       ctx.save();
       ctx.translate(guard.x, guard.y - 24 + floatY);
       ctx.scale(scale, scale);
+
       ctx.fillStyle = '#0f172a';
-      ctx.strokeStyle = '#fb923c';
+      ctx.strokeStyle = isReturn ? '#94a3b8' : '#fb923c';
       ctx.lineWidth = 1.5;
       ctx.beginPath();
       ctx.arc(0, 0, 8.5, 0, Math.PI * 2);
       ctx.fill();
       ctx.stroke();
 
-      ctx.fillStyle = '#fed7aa';
+      // Shrinking radial timer ring while inspecting a noise source
+      if (guard.mode === 'inspect' && GUARD_CONFIG.inspectDuration > 0) {
+        const frac = Math.max(0, guard.inspectTimer / GUARD_CONFIG.inspectDuration);
+        ctx.strokeStyle = '#fde68a';
+        ctx.lineWidth = 2.2;
+        ctx.beginPath();
+        ctx.arc(0, 0, 11.2, -Math.PI / 2, -Math.PI / 2 + frac * Math.PI * 2);
+        ctx.stroke();
+      }
+
+      ctx.fillStyle = isReturn ? '#cbd5e1' : '#fed7aa';
       ctx.font = '700 12px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.fillText('?', 0, 0.5);
+      ctx.fillText(isReturn ? '↩' : '?', 0, 0.5);
       ctx.restore();
     }
   }
@@ -3238,17 +3354,19 @@ function renderHoverInspector() {
   for (const guard of state.guards) {
     if (Math.hypot(px - guard.x, py - guard.y) <= guard.radius + 6) {
       const modeLabel =
-        guard.mode === 'investigate'
-          ? guard.investigateSource === 'footstep'
-            ? 'Investigating Footstep'
-            : 'Investigating Sound'
-          : guard.mode === 'inspect'
-            ? 'Inspecting Sound'
-            : guard.mode === 'return'
-              ? 'Returning'
-              : guard.mode === 'pause'
-                ? 'Scanning'
-                : 'Patrolling';
+        guard.mode === 'alert'
+          ? 'Alerted by Sound'
+          : guard.mode === 'investigate'
+            ? guard.investigateSource === 'footstep'
+              ? 'Investigating Footstep'
+              : 'Investigating Sound'
+            : guard.mode === 'inspect'
+              ? 'Inspecting Sound'
+              : guard.mode === 'return'
+                ? 'Returning to Patrol'
+                : guard.mode === 'pause'
+                  ? 'Scanning'
+                  : 'Patrolling';
       const hearMeters = (guard.hearingRadius / GAME_CONFIG.tileSize).toFixed(1);
       ctx.save();
       ctx.strokeStyle = 'rgba(251, 191, 36, 0.55)';
