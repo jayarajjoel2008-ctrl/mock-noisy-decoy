@@ -1,0 +1,45 @@
+:root {
+  --bg-color: #0b0f17;
+  --surface-color: #111827;
+  --border-color: #243044;
+  --shadow-color: rgba(0, 0, 0, 0.55);
+  --text-color: #e5e7eb;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+
+html,
+body {
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: radial-gradient(circle at top, #131b2c 0%, var(--bg-color) 65%);
+  color: var(--text-color);
+  font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+}
+
+.game-shell {
+  width: 100vw;
+  height: 100dvh;
+  display: grid;
+  place-items: center;
+  padding: 1rem;
+}
+
+#gameCanvas {
+  display: block;
+  width: min(1280px, calc(100vw - 2rem), calc((100dvh - 2rem) * 16 / 9));
+  aspect-ratio: 16 / 9;
+  background-color: var(--surface-color);
+  border: 1px solid var(--border-color);
+  border-radius: 12px;
+  box-shadow: 0 24px 60px var(--shadow-color);
+  touch-action: none;
+  user-select: none;
+}
