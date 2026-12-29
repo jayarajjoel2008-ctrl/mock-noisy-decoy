@@ -31,6 +31,8 @@ const GUARD_CONFIG = {
   coneRange: 175,
   coneHalfAngle: 0.45, // ~26 degrees each side (~52° FOV)
   coneRays: 28,
+  sightCatchTime: 0.65, // Seconds exposed in flashlight cone before checkpoint reset
+  sightDrainRate: 1.4,
 };
 
 const NOISE_CONFIG = {
@@ -79,61 +81,6 @@ const DECOY_CONFIG = {
     high: 255,   // Metal grate: 255 + 56 = 311px total reach
   },
 };
-
-// Guard patrol definitions (coordinates are tile centers in grid space).
-const GUARD_ROUTES = [
-  {
-    id: 'guard-atrium',
-    label: 'Atrium Sentinel',
-    speed: 74,
-    loop: true,
-    startIndex: 0,
-    waypoints: [
-      { tx: 11.5, ty: 6.5, pause: 1.1, lookAngles: [Math.PI * 0.5, 0] },
-      { tx: 21.5, ty: 6.5, pause: 1.0, lookAngles: [Math.PI * 0.5, Math.PI] },
-      { tx: 21.5, ty: 11.5, pause: 1.2, lookAngles: [Math.PI, -Math.PI * 0.5] },
-      { tx: 11.5, ty: 11.5, pause: 1.0, lookAngles: [-Math.PI * 0.5, 0] },
-    ],
-  },
-  {
-    id: 'guard-north',
-    label: 'North Hall Patrol',
-    speed: 68,
-    loop: false,
-    startIndex: 1,
-    waypoints: [
-      { tx: 10.5, ty: 2.5, pause: 1.3, lookAngles: [Math.PI, Math.PI * 0.45] },
-      { tx: 16.5, ty: 2.5, pause: 0.9, lookAngles: [-Math.PI * 0.5, 0] },
-      { tx: 22.0, ty: 2.5, pause: 1.3, lookAngles: [0, Math.PI * 0.55] },
-    ],
-  },
-  {
-    id: 'guard-south',
-    label: 'Maintenance Patrol',
-    speed: 72,
-    loop: false,
-    startIndex: 2,
-    waypoints: [
-      { tx: 10.5, ty: 14.5, pause: 1.4, lookAngles: [Math.PI, -Math.PI * 0.2] },
-      { tx: 16.5, ty: 14.5, pause: 0.8, lookAngles: [Math.PI * 0.5, 0] },
-      { tx: 22.0, ty: 14.5, pause: 1.2, lookAngles: [0, -Math.PI * 0.5] },
-    ],
-  },
-  {
-    id: 'guard-vault',
-    label: 'Vault Wing Patrol',
-    speed: 70,
-    loop: false,
-    startIndex: 3,
-    waypoints: [
-      { tx: 25.5, ty: 3.5, pause: 1.2, lookAngles: [Math.PI, -Math.PI * 0.4] },
-      { tx: 28.5, ty: 3.5, pause: 0.25, lookAngles: [] },
-      { tx: 28.5, ty: 9.5, pause: 0.35, lookAngles: [] },
-      { tx: 26.5, ty: 9.5, pause: 1.4, lookAngles: [Math.PI, Math.PI * 0.5] },
-      { tx: 26.5, ty: 14.5, pause: 1.4, lookAngles: [Math.PI, 0.2] },
-    ],
-  },
-];
 
 const FLOOR_TYPES = {
   carpet: {
@@ -194,87 +141,301 @@ const FLOOR_TYPES = {
   },
 };
 
-// Single-screen stealth layout ("Sector 01 - Vault Wing")
-// Coordinates are in grid tiles (col, row, width, height).
-const MAP = {
-  floors: [
-    // West Wing
-    { x: 1, y: 1, w: 8, h: 5, type: 'carpet', zone: 'Security Office' },
-    { x: 1, y: 6, w: 8, h: 11, type: 'concrete', zone: 'Loading & Storage' },
-
-    // Central Wing (extends through doorways at x=9 and x=23)
-    { x: 9, y: 1, w: 15, h: 4, type: 'corridor', zone: 'North Corridor' },
-    { x: 9, y: 5, w: 15, h: 8, type: 'slate', zone: 'Central Atrium' },
-    { x: 9, y: 13, w: 15, h: 4, type: 'grate', zone: 'Maintenance Grate' },
-
-    // East Wing
-    { x: 24, y: 1, w: 7, h: 5, type: 'server', zone: 'Server Room' },
-    { x: 24, y: 6, w: 7, h: 6, type: 'vault', zone: 'Vault Core' },
-    { x: 24, y: 12, w: 7, h: 5, type: 'utility', zone: 'Utility Exit' },
+// Stage 01: Beginner Training Facility
+// Beat 1 (West): Pressure-free throwing practice & target gate
+// Beat 2 (Center): Moving blockers on visible floor rail tracks
+// Beat 3 (East): Tighter opposing shutters, grate choke & timing-synced guards
+const LEVEL_TRAINING = {
+  id: 'stage-01',
+  title: 'STAGE 01  //  TRAINING FACILITY',
+  spawn: { tx: 2.5, ty: 13.5, angle: 0 },
+  vaultDecor: false,
+  exitZone: { x: 29, y: 8, w: 2, h: 2, label: 'EXIT' },
+  checkpoints: [
+    { minTileX: 1, tx: 2.5, ty: 13.5, label: '01: Throw Range' },
+    { minTileX: 10.5, tx: 11.5, ty: 8.5, label: '02: Moving Blockers' },
+    { minTileX: 21.5, tx: 22.5, ty: 8.5, label: '03: Timing Gauntlet' },
   ],
-
+  floors: [
+    { x: 1, y: 1, w: 9, h: 16, type: 'carpet', zone: '01: Throw Range' },
+    { x: 10, y: 1, w: 11, h: 16, type: 'slate', zone: '02: Moving Blockers' },
+    { x: 21, y: 1, w: 3, h: 16, type: 'concrete', zone: '03: Entry Cover' },
+    { x: 24, y: 1, w: 3, h: 16, type: 'grate', zone: '03: Grate Choke' },
+    { x: 27, y: 1, w: 4, h: 16, type: 'utility', zone: '03: Exit Zone' },
+  ],
   walls: [
-    // Outer perimeter walls (1 tile thick)
+    // Outer perimeter
     { x: 0, y: 0, w: 32, h: 1 },
     { x: 0, y: 17, w: 32, h: 1 },
     { x: 0, y: 1, w: 1, h: 16 },
     { x: 31, y: 1, w: 1, h: 16 },
 
-    // West / Center vertical partition (doors at y=2..3, 8..9, 14..15)
+    // Partition 1 (Room 1 -> Room 2; locked Gate 01 at y=8..9)
+    { x: 10, y: 1, w: 1, h: 7 },
+    { x: 10, y: 10, w: 1, h: 7 },
+
+    // Training baffle wall in Room 1 (low wall — throw over or bank off side wall)
+    { x: 5, y: 6, w: 1, h: 5, low: true },
+
+    // Safe center median pillar in Room 2 between moving blockers
+    { x: 16, y: 7, w: 1, h: 3 },
+
+    // Partition 2 (Room 2 -> Room 3; open doorway at y=8..9)
+    { x: 21, y: 1, w: 1, h: 7 },
+    { x: 21, y: 10, w: 1, h: 7 },
+  ],
+  doors: [
+    { x: 10, y: 8, w: 1, h: 2, orientation: 'v' },
+    { x: 21, y: 8, w: 1, h: 2, orientation: 'v' },
+  ],
+  gates: [
+    {
+      id: 'gate-throw-1',
+      x: 10,
+      y: 8,
+      w: 1,
+      h: 2,
+      targetId: 'target-throw-1',
+      label: 'Gate 01',
+    },
+  ],
+  targets: [
+    {
+      id: 'target-throw-1',
+      tx: 7.5,
+      ty: 8.5,
+      radius: 28,
+      gateId: 'gate-throw-1',
+      label: 'Decoy Target',
+    },
+  ],
+  blockers: [
+    // Beat 2: calm rhythmic moving barriers with generous open lanes
+    {
+      id: 'blocker-a',
+      col: 14,
+      w: 1,
+      h: 4,
+      minTileY: 1.0,
+      maxTileY: 12.0,
+      freq: 0.65,
+      phase: 0,
+      label: 'Blocker A',
+      tier: 'standard',
+    },
+    {
+      id: 'blocker-b',
+      col: 18,
+      w: 1,
+      h: 4,
+      minTileY: 1.0,
+      maxTileY: 12.0,
+      freq: 0.92,
+      phase: Math.PI,
+      label: 'Blocker B',
+      tier: 'standard',
+    },
+    // Beat 3: tighter opposing shutter pair across the loud metal grate
+    {
+      id: 'blocker-3a',
+      col: 25,
+      w: 1,
+      h: 3,
+      minTileY: 1.0,
+      maxTileY: 5.0,
+      freq: 1.45,
+      phase: 0,
+      label: 'Shutter N',
+      tier: 'fast',
+    },
+    {
+      id: 'blocker-3b',
+      col: 25,
+      w: 1,
+      h: 3,
+      minTileY: 9.0,
+      maxTileY: 13.0,
+      freq: 1.45,
+      phase: Math.PI,
+      label: 'Shutter S',
+      tier: 'fast',
+    },
+  ],
+  hidingSpots: [
+    // Room 1 (safe practice cover)
+    { id: 't1-r1-lockers', type: 'locker', label: 'Gear Lockers', x: 1, y: 1, w: 1, h: 2 },
+    { id: 't1-r1-crates', type: 'crates', label: 'Crate Stack', x: 1, y: 6, w: 2, h: 1 },
+    { id: 't1-entry-shadow', type: 'shadow', label: 'Shadow Alcove', x: 1, y: 15, w: 2, h: 2 },
+
+    // Room 2 (rest spots between moving blockers)
+    { id: 't1-r2-planter-n', type: 'foliage', label: 'Planter Cover', x: 12, y: 5, w: 1, h: 1 },
+    { id: 't1-r2-planter-s', type: 'foliage', label: 'Planter Cover', x: 12, y: 12, w: 1, h: 1 },
+    { id: 't1-r2-shadow-n', type: 'shadow', label: 'Shadow Alcove', x: 15, y: 1, w: 2, h: 1 },
+    { id: 't1-r2-shadow-s', type: 'shadow', label: 'Shadow Alcove', x: 15, y: 16, w: 2, h: 1 },
+    { id: 't1-r2-crates', type: 'crates', label: 'Cover Crates', x: 11, y: 16, w: 2, h: 1 },
+
+    // Room 3 (tight timing cover before and after shutters)
+    { id: 't1-r3-shadow-nw', type: 'shadow', label: 'Shadow Alcove', x: 22, y: 5, w: 2, h: 1 },
+    { id: 't1-r3-shadow-sw', type: 'shadow', label: 'Shadow Alcove', x: 22, y: 11, w: 2, h: 1 },
+    { id: 't1-r3-shadow-ne', type: 'shadow', label: 'Shadow Alcove', x: 28, y: 1, w: 2, h: 1 },
+    { id: 't1-r3-shadow-se', type: 'shadow', label: 'Shadow Alcove', x: 28, y: 16, w: 2, h: 1 },
+    { id: 't1-r3-lockers', type: 'locker', label: 'Exit Lockers', x: 30, y: 14, w: 1, h: 2 },
+  ],
+  guards: [
+    // Beat 3 only — Room 1 and Room 2 stay calm and pressure-free.
+    {
+      id: 't1-east-north',
+      label: 'Gate Watch N',
+      speed: 82,
+      loop: false,
+      startIndex: 0,
+      waypoints: [
+        { tx: 27.5, ty: 4.5, pause: 0.9, lookAngles: [Math.PI * 0.5, Math.PI * 0.92] },
+        { tx: 29.5, ty: 4.5, pause: 0.85, lookAngles: [Math.PI * 0.5, Math.PI * 0.72] },
+      ],
+    },
+    {
+      id: 't1-east-south',
+      label: 'Gate Watch S',
+      speed: 84,
+      loop: false,
+      startIndex: 1,
+      waypoints: [
+        { tx: 27.5, ty: 12.5, pause: 0.85, lookAngles: [-Math.PI * 0.5, -Math.PI * 0.92] },
+        { tx: 29.5, ty: 12.5, pause: 0.9, lookAngles: [-Math.PI * 0.5, -Math.PI * 0.72] },
+      ],
+    },
+  ],
+  stencils: [
+    { text: '01: THROW', x: 5.5, y: 2.3 },
+    { text: 'NO TIME LIMIT', x: 5.5, y: 3.1 },
+    { text: 'THROW OVER WALL', x: 3.2, y: 8.5 },
+    { text: 'TARGET', x: 7.5, y: 10.6 },
+    { text: '02: BLOCKERS', x: 15.5, y: 2.7 },
+    { text: '03: TIMING', x: 25.5, y: 2.7 },
+  ],
+  lights: [
+    { x: 240, y: 360, radius: 290, color: '148, 197, 255', alpha: 0.08 },
+    { x: 300, y: 340, radius: 130, color: '245, 158, 11', alpha: 0.1 },
+    { x: 640, y: 360, radius: 320, color: '186, 230, 253', alpha: 0.08 },
+    { x: 1020, y: 360, radius: 250, color: '245, 158, 11', alpha: 0.08 },
+    { x: 1200, y: 360, radius: 180, color: '52, 211, 153', alpha: 0.11 },
+  ],
+};
+
+// Stage 02: Full Vault Wing sandbox map (preserved from earlier build)
+const LEVEL_VAULT_WING = {
+  id: 'stage-02',
+  title: 'STAGE 02  //  VAULT WING',
+  spawn: { tx: 3.5, ty: 14.5, angle: 0 },
+  vaultDecor: true,
+  exitZone: { x: 27, y: 15, w: 2, h: 1, label: 'EXIT' },
+  checkpoints: [
+    { minTileX: 1, tx: 3.5, ty: 14.5, label: 'Loading Bay' },
+  ],
+  gates: [],
+  targets: [],
+  blockers: [],
+  guards: [
+    {
+      id: 'guard-atrium',
+      label: 'Atrium Sentinel',
+      speed: 74,
+      loop: true,
+      startIndex: 0,
+      waypoints: [
+        { tx: 11.5, ty: 6.5, pause: 1.1, lookAngles: [Math.PI * 0.5, 0] },
+        { tx: 21.5, ty: 6.5, pause: 1.0, lookAngles: [Math.PI * 0.5, Math.PI] },
+        { tx: 21.5, ty: 11.5, pause: 1.2, lookAngles: [Math.PI, -Math.PI * 0.5] },
+        { tx: 11.5, ty: 11.5, pause: 1.0, lookAngles: [-Math.PI * 0.5, 0] },
+      ],
+    },
+    {
+      id: 'guard-north',
+      label: 'North Hall Patrol',
+      speed: 68,
+      loop: false,
+      startIndex: 1,
+      waypoints: [
+        { tx: 10.5, ty: 2.5, pause: 1.3, lookAngles: [Math.PI, Math.PI * 0.45] },
+        { tx: 16.5, ty: 2.5, pause: 0.9, lookAngles: [-Math.PI * 0.5, 0] },
+        { tx: 22.0, ty: 2.5, pause: 1.3, lookAngles: [0, Math.PI * 0.55] },
+      ],
+    },
+    {
+      id: 'guard-south',
+      label: 'Maintenance Patrol',
+      speed: 72,
+      loop: false,
+      startIndex: 2,
+      waypoints: [
+        { tx: 10.5, ty: 14.5, pause: 1.4, lookAngles: [Math.PI, -Math.PI * 0.2] },
+        { tx: 16.5, ty: 14.5, pause: 0.8, lookAngles: [Math.PI * 0.5, 0] },
+        { tx: 22.0, ty: 14.5, pause: 1.2, lookAngles: [0, -Math.PI * 0.5] },
+      ],
+    },
+    {
+      id: 'guard-vault',
+      label: 'Vault Wing Patrol',
+      speed: 70,
+      loop: false,
+      startIndex: 3,
+      waypoints: [
+        { tx: 25.5, ty: 3.5, pause: 1.2, lookAngles: [Math.PI, -Math.PI * 0.4] },
+        { tx: 28.5, ty: 3.5, pause: 0.25, lookAngles: [] },
+        { tx: 28.5, ty: 9.5, pause: 0.35, lookAngles: [] },
+        { tx: 26.5, ty: 9.5, pause: 1.4, lookAngles: [Math.PI, Math.PI * 0.5] },
+        { tx: 26.5, ty: 14.5, pause: 1.4, lookAngles: [Math.PI, 0.2] },
+      ],
+    },
+  ],
+  floors: [
+    { x: 1, y: 1, w: 8, h: 5, type: 'carpet', zone: 'Security Office' },
+    { x: 1, y: 6, w: 8, h: 11, type: 'concrete', zone: 'Loading & Storage' },
+    { x: 9, y: 1, w: 15, h: 4, type: 'corridor', zone: 'North Corridor' },
+    { x: 9, y: 5, w: 15, h: 8, type: 'slate', zone: 'Central Atrium' },
+    { x: 9, y: 13, w: 15, h: 4, type: 'grate', zone: 'Maintenance Grate' },
+    { x: 24, y: 1, w: 7, h: 5, type: 'server', zone: 'Server Room' },
+    { x: 24, y: 6, w: 7, h: 6, type: 'vault', zone: 'Vault Core' },
+    { x: 24, y: 12, w: 7, h: 5, type: 'utility', zone: 'Utility Exit' },
+  ],
+  walls: [
+    { x: 0, y: 0, w: 32, h: 1 },
+    { x: 0, y: 17, w: 32, h: 1 },
+    { x: 0, y: 1, w: 1, h: 16 },
+    { x: 31, y: 1, w: 1, h: 16 },
     { x: 9, y: 1, w: 1, h: 1 },
     { x: 9, y: 4, w: 1, h: 4 },
     { x: 9, y: 10, w: 1, h: 4 },
     { x: 9, y: 16, w: 1, h: 1 },
-
-    // Center / East vertical partition (doors at y=2..3, 8..9, 14..15)
     { x: 23, y: 1, w: 1, h: 1 },
     { x: 23, y: 4, w: 1, h: 4 },
     { x: 23, y: 10, w: 1, h: 4 },
     { x: 23, y: 16, w: 1, h: 1 },
-
-    // West Wing horizontal divider (door at x=5..6)
     { x: 1, y: 6, w: 4, h: 1 },
     { x: 7, y: 6, w: 2, h: 1 },
-
-    // West Storage interior cover stub
     { x: 3, y: 11, w: 2, h: 1 },
-
-    // Central Atrium upper gallery wall (doors at x=11..12 and x=20..21)
     { x: 10, y: 4, w: 1, h: 1 },
     { x: 13, y: 4, w: 7, h: 1 },
     { x: 22, y: 4, w: 1, h: 1 },
-
-    // Central Atrium cover pillars & central display kiosk
     { x: 12, y: 7, w: 1, h: 3 },
     { x: 20, y: 7, w: 1, h: 3 },
     { x: 15, y: 8, w: 3, h: 2 },
-
-    // Central Atrium lower gallery wall (doors at x=12..13 and x=19..20)
     { x: 10, y: 13, w: 2, h: 1 },
     { x: 14, y: 13, w: 5, h: 1 },
     { x: 21, y: 13, w: 2, h: 1 },
-
-    // East Server / Vault divider (door at x=28..29)
     { x: 24, y: 6, w: 4, h: 1 },
     { x: 30, y: 6, w: 1, h: 1 },
-
-    // East Vault / Utility divider (door at x=26..27)
     { x: 24, y: 12, w: 2, h: 1 },
     { x: 28, y: 12, w: 3, h: 1 },
   ],
-
   doors: [
-    // West / Center vertical doorways
     { x: 9, y: 2, w: 1, h: 2, orientation: 'v' },
     { x: 9, y: 8, w: 1, h: 2, orientation: 'v' },
     { x: 9, y: 14, w: 1, h: 2, orientation: 'v' },
-
-    // Center / East vertical doorways
     { x: 23, y: 2, w: 1, h: 2, orientation: 'v' },
     { x: 23, y: 8, w: 1, h: 2, orientation: 'v' },
     { x: 23, y: 14, w: 1, h: 2, orientation: 'v' },
-
-    // Horizontal doorways
     { x: 5, y: 6, w: 2, h: 1, orientation: 'h' },
     { x: 11, y: 4, w: 2, h: 1, orientation: 'h' },
     { x: 20, y: 4, w: 2, h: 1, orientation: 'h' },
@@ -283,34 +444,25 @@ const MAP = {
     { x: 28, y: 6, w: 2, h: 1, orientation: 'h' },
     { x: 26, y: 12, w: 2, h: 1, orientation: 'h' },
   ],
-
   hidingSpots: [
-    // West Wing
     { id: 'hide-office-lockers', type: 'locker', label: 'Locker Bank', x: 1, y: 2, w: 1, h: 2 },
     { id: 'hide-office-curtain', type: 'curtain', label: 'Privacy Alcove', x: 6, y: 1, w: 2, h: 1 },
     { id: 'hide-storage-crates', type: 'crates', label: 'Crate Stack', x: 1, y: 7, w: 2, h: 1 },
     { id: 'hide-storage-lockers', type: 'locker', label: 'Storage Lockers', x: 7, y: 7, w: 2, h: 1 },
     { id: 'hide-entry-shadow', type: 'shadow', label: 'Shadow Alcove', x: 1, y: 15, w: 2, h: 2 },
-
-    // North & South Corridors
     { id: 'hide-north-shadow', type: 'shadow', label: 'Shadow Alcove', x: 15, y: 1, w: 3, h: 1 },
     { id: 'hide-south-crates', type: 'crates', label: 'Service Crates', x: 10, y: 16, w: 2, h: 1 },
     { id: 'hide-south-shadow', type: 'shadow', label: 'Shadow Alcove', x: 15, y: 16, w: 3, h: 1 },
-
-    // Central Atrium corner planters
     { id: 'hide-atrium-nw', type: 'foliage', label: 'Planter Cover', x: 10, y: 5, w: 1, h: 1 },
     { id: 'hide-atrium-ne', type: 'foliage', label: 'Planter Cover', x: 22, y: 5, w: 1, h: 1 },
     { id: 'hide-atrium-sw', type: 'foliage', label: 'Planter Cover', x: 10, y: 12, w: 1, h: 1 },
     { id: 'hide-atrium-se', type: 'foliage', label: 'Planter Cover', x: 22, y: 12, w: 1, h: 1 },
-
-    // East Wing (Servers, Vault, Utility)
     { id: 'hide-server-west', type: 'server_rack', label: 'Server Rack Bay', x: 25, y: 1, w: 2, h: 1 },
     { id: 'hide-server-east', type: 'server_rack', label: 'Server Rack Bay', x: 28, y: 1, w: 2, h: 1 },
     { id: 'hide-vault-nw', type: 'shadow', label: 'Shadow Alcove', x: 24, y: 7, w: 2, h: 1 },
     { id: 'hide-vault-sw', type: 'shadow', label: 'Shadow Alcove', x: 24, y: 11, w: 2, h: 1 },
     { id: 'hide-utility-lockers', type: 'locker', label: 'Utility Lockers', x: 30, y: 13, w: 1, h: 2 },
   ],
-
   stencils: [
     { text: 'OFFICE', x: 5.0, y: 4.1 },
     { text: 'LOADING BAY', x: 6.2, y: 14.8 },
@@ -321,7 +473,6 @@ const MAP = {
     { text: 'VAULT CORE', x: 27.5, y: 7.4 },
     { text: 'UTILITY', x: 26.8, y: 14.0 },
   ],
-
   lights: [
     { x: 200, y: 140, radius: 220, color: '148, 197, 255', alpha: 0.08 },
     { x: 220, y: 460, radius: 260, color: '148, 163, 184', alpha: 0.06 },
@@ -334,6 +485,11 @@ const MAP = {
   ],
 };
 
+const LEVELS = [LEVEL_TRAINING, LEVEL_VAULT_WING];
+let currentLevelIndex = 0;
+let MAP = LEVELS[0];
+let GUARD_ROUTES = MAP.guards;
+
 const canvas = document.getElementById('gameCanvas');
 const ctx = canvas ? canvas.getContext('2d') : null;
 
@@ -345,23 +501,52 @@ if (!canvas || !ctx) {
 const staticCanvas = document.createElement('canvas');
 const staticCtx = staticCanvas.getContext('2d');
 
-// Lookup grid for O(1) wall queries (used for rendering & future collision/LOS).
+// Lookup grids for O(1) wall queries (rebuilt dynamically on level load).
 const wallGrid = new Uint8Array(GAME_CONFIG.cols * GAME_CONFIG.rows);
-for (const wall of MAP.walls) {
-  for (let row = wall.y; row < wall.y + wall.h; row += 1) {
-    for (let col = wall.x; col < wall.x + wall.w; col += 1) {
-      if (col >= 0 && col < GAME_CONFIG.cols && row >= 0 && row < GAME_CONFIG.rows) {
-        wallGrid[row * GAME_CONFIG.cols + col] = 1;
+const lowWallGrid = new Uint8Array(GAME_CONFIG.cols * GAME_CONFIG.rows);
+
+function rebuildWallGrid() {
+  wallGrid.fill(0);
+  lowWallGrid.fill(0);
+  for (const wall of MAP.walls) {
+    for (let row = wall.y; row < wall.y + wall.h; row += 1) {
+      for (let col = wall.x; col < wall.x + wall.w; col += 1) {
+        if (col >= 0 && col < GAME_CONFIG.cols && row >= 0 && row < GAME_CONFIG.rows) {
+          wallGrid[row * GAME_CONFIG.cols + col] = 1;
+          if (wall.low) {
+            lowWallGrid[row * GAME_CONFIG.cols + col] = 1;
+          }
+        }
       }
     }
   }
 }
+
+rebuildWallGrid();
 
 function isWallTile(col, row) {
   if (col < 0 || col >= GAME_CONFIG.cols || row < 0 || row >= GAME_CONFIG.rows) {
     return true;
   }
   return wallGrid[row * GAME_CONFIG.cols + col] === 1;
+}
+
+function isLowWallTile(col, row) {
+  if (col < 0 || col >= GAME_CONFIG.cols || row < 0 || row >= GAME_CONFIG.rows) {
+    return false;
+  }
+  return lowWallGrid[row * GAME_CONFIG.cols + col] === 1;
+}
+
+function isThrowBlockingWall(col, row, z) {
+  if (!isWallTile(col, row)) {
+    return false;
+  }
+  // High-arc decoy throws sail cleanly over waist-high training baffle walls.
+  if (z >= 18 && isLowWallTile(col, row)) {
+    return false;
+  }
+  return true;
 }
 
 function tileRectToPx(rect) {
@@ -487,6 +672,16 @@ const state = {
   },
   guards: createGuards(),
   ripples: [],
+  blockers: [],
+  gates: [],
+  targets: [],
+  checkpointIndex: 0,
+  sightExposure: 0,
+  spottedTimer: 0,
+  levelComplete: false,
+  bannerText: '',
+  bannerColor: '#5eead4',
+  bannerTimer: 0,
   input: {
     keys: new Set(),
     pointer: {
@@ -510,36 +705,170 @@ function getFloorAt(col, row) {
 
 const SOLID_OBJECT_TYPES = new Set(['locker', 'crates', 'server_rack']);
 
-// Exact pixel bounding boxes for solid prop objects (inset to match drawn art).
-const OBJECT_COLLIDERS = MAP.hidingSpots
-  .filter((spot) => SOLID_OBJECT_TYPES.has(spot.type))
-  .map((spot) => {
-    const px = tileRectToPx(spot);
-    const pad = spot.type === 'server_rack' ? 4 : 5;
-    return {
-      id: spot.id,
-      type: spot.type,
-      label: spot.label,
-      tileX: spot.x,
-      tileY: spot.y,
-      tileW: spot.w,
-      tileH: spot.h,
-      x: px.x + pad,
-      y: px.y + pad,
-      w: px.w - pad * 2,
-      h: px.h - pad * 2,
-    };
-  });
-
+// Exact pixel bounding boxes for solid prop objects (rebuilt on level load).
+let OBJECT_COLLIDERS = [];
 const objectGrid = new Uint8Array(GAME_CONFIG.cols * GAME_CONFIG.rows);
-for (const obj of OBJECT_COLLIDERS) {
-  for (let row = obj.tileY; row < obj.tileY + obj.tileH; row += 1) {
-    for (let col = obj.tileX; col < obj.tileX + obj.tileW; col += 1) {
-      if (col >= 0 && col < GAME_CONFIG.cols && row >= 0 && row < GAME_CONFIG.rows) {
-        objectGrid[row * GAME_CONFIG.cols + col] = 1;
+
+function rebuildObjectColliders() {
+  OBJECT_COLLIDERS = MAP.hidingSpots
+    .filter((spot) => SOLID_OBJECT_TYPES.has(spot.type))
+    .map((spot) => {
+      const px = tileRectToPx(spot);
+      const pad = spot.type === 'server_rack' ? 4 : 5;
+      return {
+        id: spot.id,
+        type: spot.type,
+        label: spot.label,
+        tileX: spot.x,
+        tileY: spot.y,
+        tileW: spot.w,
+        tileH: spot.h,
+        x: px.x + pad,
+        y: px.y + pad,
+        w: px.w - pad * 2,
+        h: px.h - pad * 2,
+      };
+    });
+
+  objectGrid.fill(0);
+  for (const obj of OBJECT_COLLIDERS) {
+    for (let row = obj.tileY; row < obj.tileY + obj.tileH; row += 1) {
+      for (let col = obj.tileX; col < obj.tileX + obj.tileW; col += 1) {
+        if (col >= 0 && col < GAME_CONFIG.cols && row >= 0 && row < GAME_CONFIG.rows) {
+          objectGrid[row * GAME_CONFIG.cols + col] = 1;
+        }
       }
     }
   }
+}
+
+rebuildObjectColliders();
+
+function createBlockers() {
+  const s = GAME_CONFIG.tileSize;
+  return (MAP.blockers || []).map((b) => {
+    const startTileY = b.minTileY + (0.5 + 0.5 * Math.sin(b.phase)) * (b.maxTileY - b.minTileY);
+    return {
+      id: b.id,
+      label: b.label,
+      tier: b.tier || 'standard',
+      col: b.col,
+      w: b.w * s,
+      h: b.h * s,
+      minY: b.minTileY * s,
+      maxY: b.maxTileY * s,
+      freq: b.freq,
+      phase: b.phase,
+      x: b.col * s + 4,
+      y: startTileY * s,
+      rw: b.w * s - 8,
+      rh: b.h * s,
+      vy: 0,
+    };
+  });
+}
+
+function createGates() {
+  const s = GAME_CONFIG.tileSize;
+  return (MAP.gates || []).map((g) => ({
+    id: g.id,
+    label: g.label,
+    targetId: g.targetId,
+    baseX: g.x * s + 6,
+    baseY: g.y * s,
+    w: g.w * s - 12,
+    h: g.h * s,
+    unlocked: false,
+    openProgress: 0,
+  }));
+}
+
+function createTargets() {
+  const s = GAME_CONFIG.tileSize;
+  return (MAP.targets || []).map((t) => ({
+    id: t.id,
+    label: t.label,
+    gateId: t.gateId,
+    x: t.tx * s,
+    y: t.ty * s,
+    radius: t.radius,
+    hit: false,
+    hitFlash: 0,
+  }));
+}
+
+function getDynamicBarrierRects() {
+  const rects = [];
+  for (const b of state.blockers) {
+    rects.push({ x: b.x, y: b.y, w: b.rw, h: b.rh, kind: 'blocker', label: b.label });
+  }
+  for (const g of state.gates) {
+    if (g.openProgress < 0.96) {
+      const closedH = g.h * (1 - g.openProgress);
+      rects.push({ x: g.baseX, y: g.baseY, w: g.w, h: closedH, kind: 'gate', label: g.label });
+    }
+  }
+  return rects;
+}
+
+function showBanner(text, color = '#5eead4', duration = 2.0) {
+  state.bannerText = text;
+  state.bannerColor = color;
+  state.bannerTimer = duration;
+}
+
+function respawnAtCheckpoint() {
+  const cps = MAP.checkpoints || [{ minTileX: 0, tx: MAP.spawn.tx, ty: MAP.spawn.ty, label: 'Start' }];
+  const cp = cps[Math.min(state.checkpointIndex, cps.length - 1)];
+  const s = GAME_CONFIG.tileSize;
+
+  state.player.x = cp.tx * s;
+  state.player.y = cp.ty * s;
+  state.player.vx = 0;
+  state.player.vy = 0;
+  state.player.angle = 0;
+  state.player.moving = false;
+  state.sightExposure = 0;
+  state.spottedTimer = 0;
+  state.decoyAmmo.charges = DECOY_CONFIG.maxCharges;
+  state.decoyAmmo.rechargeTimer = 0;
+  state.decoyAmmo.cooldown = 0;
+  state.decoyAmmo.charging = false;
+  state.decoys = [];
+  state.noiseEvents = [];
+  state.ripples = [];
+  state.landingSparks = [];
+  state.contactFlashes = [];
+  state.guards = createGuards();
+  for (const guard of state.guards) {
+    updateGuardCone(guard);
+  }
+}
+
+function loadLevel(index) {
+  currentLevelIndex = ((index % LEVELS.length) + LEVELS.length) % LEVELS.length;
+  MAP = LEVELS[currentLevelIndex];
+  GUARD_ROUTES = MAP.guards;
+
+  rebuildWallGrid();
+  rebuildObjectColliders();
+
+  state.blockers = createBlockers();
+  state.gates = createGates();
+  state.targets = createTargets();
+  state.checkpointIndex = 0;
+  state.levelComplete = false;
+  state.bannerTimer = 0;
+  state.bannerText = '';
+  respawnAtCheckpoint();
+
+  if (currentLevelIndex === 0) {
+    showBanner('STAGE 01: Hit Target With Decoy', '#fbbf24', 2.6);
+  } else {
+    showBanner('STAGE 02: Vault Wing', '#7dd3fc', 2.0);
+  }
+
+  buildStaticLayer();
 }
 
 function isObjectTile(col, row) {
@@ -656,19 +985,19 @@ function drawFloors(target) {
       }
     }
 
-    // Room-specific floor inlays
-    if (floor.type === 'carpet') {
+    // Room-specific floor inlays (Vault Wing showcase decorations)
+    if (MAP.vaultDecor && floor.type === 'carpet') {
       target.strokeStyle = 'rgba(99, 132, 186, 0.18)';
       target.lineWidth = 2;
       target.strokeRect(px.x + 56, px.y + 52, px.w - 112, px.h - 92);
       target.fillStyle = 'rgba(56, 82, 128, 0.18)';
       target.fillRect(px.x + 60, px.y + 56, px.w - 120, px.h - 100);
-    } else if (floor.type === 'corridor') {
+    } else if (MAP.vaultDecor && floor.type === 'corridor') {
       // Guide strips along the North Hall
       target.fillStyle = 'rgba(56, 189, 248, 0.14)';
       target.fillRect(px.x + 40, px.y + 56, px.w - 80, 2);
       target.fillRect(px.x + 40, px.y + 102, px.w - 80, 2);
-    } else if (floor.type === 'slate') {
+    } else if (MAP.vaultDecor && floor.type === 'slate') {
       // Central Atrium runner & geometric medallion framing the kiosk
       const cx = 16.5 * s;
       const cy = 9 * s;
@@ -686,7 +1015,7 @@ function drawFloors(target) {
       target.fill();
       target.strokeStyle = 'rgba(56, 189, 248, 0.16)';
       target.stroke();
-    } else if (floor.type === 'vault') {
+    } else if (MAP.vaultDecor && floor.type === 'vault') {
       // Security perimeter frame and recessed vault target pad
       const padX = 27.5 * s;
       const padY = 9.5 * s;
@@ -722,29 +1051,70 @@ function drawFloors(target) {
       target.beginPath();
       target.arc(padX, padY, 30, 0, Math.PI * 2);
       target.stroke();
-    } else if (floor.type === 'utility') {
-      // Extraction threshold mat at SE corner
-      const ex = 27 * s;
-      const ey = 15 * s + 6;
-      const ew = 2 * s;
-      const eh = s - 8;
-      target.fillStyle = 'rgba(16, 185, 129, 0.14)';
-      target.fillRect(ex, ey, ew, eh);
-      target.strokeStyle = 'rgba(52, 211, 153, 0.45)';
-      target.lineWidth = 1.5;
-      target.setLineDash([6, 4]);
-      target.strokeRect(ex + 1, ey + 1, ew - 2, eh - 2);
-      target.setLineDash([]);
-
-      target.fillStyle = 'rgba(52, 211, 153, 0.72)';
-      target.font = '700 11px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
-      target.textAlign = 'center';
-      target.textBaseline = 'middle';
-      target.fillText('EXIT', ex + ew / 2, ey + eh / 2);
     }
 
     target.restore();
   }
+
+  // Exit extraction mat driven by MAP.exitZone
+  if (MAP.exitZone) {
+    const ex = MAP.exitZone.x * s + 2;
+    const ey = MAP.exitZone.y * s + 4;
+    const ew = MAP.exitZone.w * s - 4;
+    const eh = MAP.exitZone.h * s - 8;
+    target.save();
+    target.fillStyle = 'rgba(16, 185, 129, 0.16)';
+    target.fillRect(ex, ey, ew, eh);
+    target.strokeStyle = 'rgba(52, 211, 153, 0.58)';
+    target.lineWidth = 1.8;
+    target.setLineDash([6, 4]);
+    target.strokeRect(ex + 1, ey + 1, ew - 2, eh - 2);
+    target.setLineDash([]);
+
+    target.fillStyle = 'rgba(52, 211, 153, 0.88)';
+    target.font = '700 12px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+    target.textAlign = 'center';
+    target.textBaseline = 'middle';
+    target.fillText(MAP.exitZone.label || 'EXIT', ex + ew / 2, ey + eh / 2);
+    target.restore();
+  }
+}
+
+function drawBlockerTracks(target) {
+  const s = GAME_CONFIG.tileSize;
+  const blockers = MAP.blockers || [];
+  if (blockers.length === 0) {
+    return;
+  }
+
+  target.save();
+  for (const b of blockers) {
+    const x = b.col * s;
+    const yTop = b.minTileY * s;
+    const yBot = (b.maxTileY + b.h) * s;
+    const centerX = x + (b.w * s) / 2;
+
+    // Recessed dark floor track slot
+    target.fillStyle = 'rgba(9, 13, 22, 0.72)';
+    target.fillRect(x + 12, yTop, b.w * s - 24, yBot - yTop);
+
+    // Center rail line & subtle tick marks
+    target.strokeStyle =
+      b.tier === 'fast' ? 'rgba(248, 113, 113, 0.34)' : 'rgba(56, 189, 248, 0.28)';
+    target.lineWidth = 2;
+    target.setLineDash([8, 8]);
+    target.beginPath();
+    target.moveTo(centerX, yTop + 6);
+    target.lineTo(centerX, yBot - 6);
+    target.stroke();
+    target.setLineDash([]);
+
+    // End-stop brackets
+    target.fillStyle = b.tier === 'fast' ? '#7f1d1d' : '#1e3a5f';
+    target.fillRect(x + 8, yTop, b.w * s - 16, 4);
+    target.fillRect(x + 8, yBot - 4, b.w * s - 16, 4);
+  }
+  target.restore();
 }
 
 function drawHazardStripes(target, x, y, w, h, color) {
@@ -883,18 +1253,27 @@ function drawWalls(target) {
       const openW = !isWallTile(col - 1, row);
       const openE = !isWallTile(col + 1, row);
 
-      // Wall top cap
-      target.fillStyle = '#0e1522';
+      // Wall top cap (low throw-over baffle walls use a sleeker slate-blue tint)
+      const isLow = isLowWallTile(col, row);
+      target.fillStyle = isLow ? '#1a2838' : '#0e1522';
       target.fillRect(x, y, s, s);
 
       // Subtle top panel inset for architectural texture
-      target.fillStyle = '#131d2e';
+      target.fillStyle = isLow ? '#24384e' : '#131d2e';
       target.fillRect(
         x + (openW ? 4 : 0),
         y + (openN ? 4 : 0),
         s - (openW ? 4 : 0) - (openE ? 4 : 0),
         s - (openN ? 4 : 0) - (openS ? bevelH + 2 : 0)
       );
+
+      if (isLow) {
+        target.strokeStyle = 'rgba(125, 211, 252, 0.45)';
+        target.lineWidth = 1.5;
+        target.setLineDash([5, 4]);
+        target.strokeRect(x + 6, y + 4, s - 12, s - (openS ? bevelH + 6 : 8));
+        target.setLineDash([]);
+      }
 
       // Diagonal hatching faintly on interior cover blocks
       if (row > 0 && row < GAME_CONFIG.rows - 1 && col > 0 && col < GAME_CONFIG.cols - 1) {
@@ -1274,6 +1653,7 @@ function buildStaticLayer() {
   staticCtx.fillRect(0, 0, GAME_CONFIG.width, GAME_CONFIG.height);
 
   drawFloors(staticCtx);
+  drawBlockerTracks(staticCtx);
   drawDoors(staticCtx);
   drawStencils(staticCtx);
   drawWallShadows(staticCtx);
@@ -1340,6 +1720,23 @@ function bindEvents() {
       event.preventDefault();
     }
     state.input.keys.add(event.code);
+
+    if (!event.repeat && event.code === 'KeyR') {
+      loadLevel(currentLevelIndex);
+      return;
+    }
+    if (!event.repeat && event.code === 'Digit1') {
+      loadLevel(0);
+      return;
+    }
+    if (!event.repeat && event.code === 'Digit2') {
+      loadLevel(1);
+      return;
+    }
+    if (!event.repeat && event.code === 'Enter' && state.levelComplete) {
+      loadLevel((currentLevelIndex + 1) % LEVELS.length);
+      return;
+    }
 
     if (!event.repeat && (event.code === 'KeyE' || event.code === 'KeyF' || event.code === 'Space')) {
       beginDecoyCharge(event.code);
@@ -1481,7 +1878,7 @@ function spawnContactFlash(x, y, colorRgb, maxRadius = 14) {
   });
 }
 
-function resolveWallCollisions(x, y, radius, includeObjects = true) {
+function resolveWallCollisions(x, y, radius, includeObjects = true, ignoreLowWalls = false) {
   const s = GAME_CONFIG.tileSize;
   let rx = x;
   let ry = y;
@@ -1499,7 +1896,7 @@ function resolveWallCollisions(x, y, radius, includeObjects = true) {
 
     for (let row = minRow; row <= maxRow; row += 1) {
       for (let col = minCol; col <= maxCol; col += 1) {
-        if (!isWallTile(col, row)) {
+        if (!isWallTile(col, row) || (ignoreLowWalls && isLowWallTile(col, row))) {
           continue;
         }
         const left = col * s;
@@ -1532,6 +1929,24 @@ function resolveWallCollisions(x, y, radius, includeObjects = true) {
           if (!objects.includes(obj)) {
             objects.push(obj);
           }
+        }
+      }
+
+      for (const bar of getDynamicBarrierRects()) {
+        const res = resolveCircleRectCollision(
+          rx,
+          ry,
+          radius,
+          bar.x,
+          bar.y,
+          bar.x + bar.w,
+          bar.y + bar.h
+        );
+        if (res.hit) {
+          rx = res.x;
+          ry = res.y;
+          hitObject = true;
+          objects.push(bar);
         }
       }
     }
@@ -1668,6 +2083,54 @@ function updatePlayer(dt) {
   }
 }
 
+function intersectRayRect(ox, oy, dx, dy, rect, maxDist) {
+  let tmin = 0;
+  let tmax = maxDist;
+
+  if (Math.abs(dx) < 1e-8) {
+    if (ox < rect.x || ox > rect.x + rect.w) return Infinity;
+  } else {
+    let tx1 = (rect.x - ox) / dx;
+    let tx2 = (rect.x + rect.w - ox) / dx;
+    if (tx1 > tx2) {
+      const tmp = tx1;
+      tx1 = tx2;
+      tx2 = tmp;
+    }
+    tmin = Math.max(tmin, tx1);
+    tmax = Math.min(tmax, tx2);
+    if (tmin > tmax) return Infinity;
+  }
+
+  if (Math.abs(dy) < 1e-8) {
+    if (oy < rect.y || oy > rect.y + rect.h) return Infinity;
+  } else {
+    let ty1 = (rect.y - oy) / dy;
+    let ty2 = (rect.y + rect.h - oy) / dy;
+    if (ty1 > ty2) {
+      const tmp = ty1;
+      ty1 = ty2;
+      ty2 = tmp;
+    }
+    tmin = Math.max(tmin, ty1);
+    tmax = Math.min(tmax, ty2);
+    if (tmin > tmax) return Infinity;
+  }
+
+  return tmin >= 0 && tmin <= maxDist ? tmin : Infinity;
+}
+
+function clampRayAgainstBarriers(originX, originY, dx, dy, maxDist) {
+  let best = maxDist;
+  for (const rect of getDynamicBarrierRects()) {
+    const t = intersectRayRect(originX, originY, dx, dy, rect, best);
+    if (t < best) {
+      best = t;
+    }
+  }
+  return best;
+}
+
 function castWallRay(originX, originY, angle, maxDist) {
   const s = GAME_CONFIG.tileSize;
   const dx = Math.cos(angle);
@@ -1679,6 +2142,8 @@ function castWallRay(originX, originY, angle, maxDist) {
   if (isWallTile(col, row)) {
     return { x: originX, y: originY, dist: 0 };
   }
+
+  const barrierLimit = clampRayAgainstBarriers(originX, originY, dx, dy, maxDist);
 
   const stepX = dx >= 0 ? 1 : -1;
   const stepY = dy >= 0 ? 1 : -1;
@@ -1710,11 +2175,11 @@ function castWallRay(originX, originY, angle, maxDist) {
       row += stepY;
     }
 
-    if (dist >= maxDist) {
+    if (dist >= barrierLimit) {
       return {
-        x: originX + dx * maxDist,
-        y: originY + dy * maxDist,
-        dist: maxDist,
+        x: originX + dx * barrierLimit,
+        y: originY + dy * barrierLimit,
+        dist: barrierLimit,
       };
     }
 
@@ -1728,9 +2193,9 @@ function castWallRay(originX, originY, angle, maxDist) {
   }
 
   return {
-    x: originX + dx * maxDist,
-    y: originY + dy * maxDist,
-    dist: maxDist,
+    x: originX + dx * barrierLimit,
+    y: originY + dy * barrierLimit,
+    dist: barrierLimit,
   };
 }
 
@@ -1892,15 +2357,17 @@ function stepBallisticBody(body, dt) {
 
   const hitWallX =
     Math.abs(body.vx) > 1e-4 &&
-    isWallTile(
+    isThrowBlockingWall(
       Math.floor((nextX + Math.sign(body.vx) * r) / GAME_CONFIG.tileSize),
-      Math.floor(body.y / GAME_CONFIG.tileSize)
+      Math.floor(body.y / GAME_CONFIG.tileSize),
+      body.z
     );
   const hitWallY =
     Math.abs(body.vy) > 1e-4 &&
-    isWallTile(
+    isThrowBlockingWall(
       Math.floor(body.x / GAME_CONFIG.tileSize),
-      Math.floor((nextY + Math.sign(body.vy) * r) / GAME_CONFIG.tileSize)
+      Math.floor((nextY + Math.sign(body.vy) * r) / GAME_CONFIG.tileSize),
+      body.z
     );
 
   let bounced = false;
@@ -1919,7 +2386,7 @@ function stepBallisticBody(body, dt) {
     body.y = nextY;
   }
 
-  // Also bounce low-flying decoys off solid cover objects (lockers, crates, server racks).
+  // Also bounce low-flying decoys off solid cover objects, gates, and moving blockers.
   if (lowEnoughForObject) {
     for (const obj of OBJECT_COLLIDERS) {
       const res = resolveCircleRectCollision(
@@ -1943,9 +2410,31 @@ function stepBallisticBody(body, dt) {
         bounceObject = obj;
       }
     }
+    for (const bar of getDynamicBarrierRects()) {
+      const res = resolveCircleRectCollision(
+        body.x,
+        body.y,
+        r,
+        bar.x,
+        bar.y,
+        bar.x + bar.w,
+        bar.y + bar.h
+      );
+      if (res.hit) {
+        body.x = res.x;
+        body.y = res.y;
+        const vn = body.vx * res.nx + body.vy * res.ny;
+        if (vn < 0) {
+          body.vx -= (1 + DECOY_CONFIG.restitution) * vn * res.nx;
+          body.vy -= (1 + DECOY_CONFIG.restitution) * vn * res.ny;
+        }
+        bounced = true;
+        bounceObject = bar;
+      }
+    }
   }
 
-  const safe = resolveWallCollisions(body.x, body.y, r, lowEnoughForObject);
+  const safe = resolveWallCollisions(body.x, body.y, r, lowEnoughForObject, body.z >= 18);
   body.x = safe.x;
   body.y = safe.y;
 
@@ -2552,6 +3041,7 @@ function updateDecoys(dt) {
             decoy.noiseTier,
             'decoy'
           );
+          checkDecoyTargets(decoy.landingX, decoy.landingY);
           break;
         }
       }
@@ -2913,6 +3403,155 @@ function resolveSpriteCollisions(dt) {
   }
 }
 
+function checkDecoyTargets(x, y) {
+  for (const target of state.targets) {
+    if (target.hit) {
+      continue;
+    }
+    const dist = Math.hypot(x - target.x, y - target.y);
+    if (dist <= target.radius + 14) {
+      target.hit = true;
+      target.hitFlash = 1.0;
+      const gate = state.gates.find((g) => g.id === target.gateId);
+      if (gate) {
+        gate.unlocked = true;
+        showBanner('GATE 01 UNLOCKED — Cross Moving Blockers', '#5eead4', 2.8);
+      }
+      spawnContactFlash(target.x, target.y, '52, 211, 153', 44);
+      playDecoySound('land', 'low');
+    }
+  }
+}
+
+function updateDynamicLevelElements(dt) {
+  if (state.bannerTimer > 0) {
+    state.bannerTimer = Math.max(0, state.bannerTimer - dt);
+  }
+
+  for (const t of state.targets) {
+    t.hitFlash = Math.max(0, t.hitFlash - dt * 1.6);
+  }
+
+  // Smoothly slide open unlocked security gates.
+  for (const g of state.gates) {
+    if (g.unlocked && g.openProgress < 1) {
+      g.openProgress = Math.min(1, g.openProgress + dt * 1.85);
+    }
+  }
+
+  // Oscillate moving blockers smoothly on recessed floor tracks.
+  for (const b of state.blockers) {
+    const prevY = b.y;
+    const t = 0.5 + 0.5 * Math.sin(state.elapsed * b.freq + b.phase);
+    b.y = b.minY + t * (b.maxY - b.minY);
+    b.vy = dt > 0 ? (b.y - prevY) / dt : 0;
+
+    // Gently push player aside perpendicular to the blocker if it grazes them.
+    const res = resolveCircleRectCollision(
+      state.player.x,
+      state.player.y,
+      state.player.radius,
+      b.x,
+      b.y,
+      b.x + b.rw,
+      b.y + b.rh
+    );
+    if (res.hit) {
+      state.player.x = res.x;
+      state.player.y = res.y;
+      state.collisions.object = b;
+      state.collisions.label = `Contact: ${b.label}`;
+      state.collisions.lastHitTimer = 0.4;
+    }
+  }
+
+  // Update soft room checkpoint when progressing eastward.
+  const cps = MAP.checkpoints || [];
+  const playerTileX = state.player.x / GAME_CONFIG.tileSize;
+  for (let i = state.checkpointIndex + 1; i < cps.length; i += 1) {
+    if (playerTileX >= cps[i].minTileX) {
+      state.checkpointIndex = i;
+      showBanner(`CHECKPOINT: ${cps[i].label}`, '#7dd3fc', 1.8);
+    }
+  }
+
+  // Check exit zone completion.
+  if (!state.levelComplete && MAP.exitZone) {
+    const s = GAME_CONFIG.tileSize;
+    const ex = MAP.exitZone.x * s;
+    const ey = MAP.exitZone.y * s;
+    const ew = MAP.exitZone.w * s;
+    const eh = MAP.exitZone.h * s;
+    if (
+      state.player.x >= ex &&
+      state.player.x <= ex + ew &&
+      state.player.y >= ey &&
+      state.player.y <= ey + eh
+    ) {
+      state.levelComplete = true;
+      const nextMsg =
+        currentLevelIndex === 0
+          ? 'STAGE 01 COMPLETE  —  Press Enter or 2 for Stage 02'
+          : 'STAGE 02 COMPLETE  —  Press Enter or 1 to Replay';
+      showBanner(nextMsg, '#34d399', 999);
+      playDecoySound('land', 'high');
+    }
+  }
+}
+
+function updateGuardSight(dt) {
+  if (state.spottedTimer > 0) {
+    state.spottedTimer = Math.max(0, state.spottedTimer - dt);
+    if (state.spottedTimer === 0) {
+      respawnAtCheckpoint();
+      showBanner('RESET TO CHECKPOINT', '#fbbf24', 1.6);
+    }
+    return;
+  }
+
+  if (state.levelComplete) {
+    state.sightExposure = 0;
+    return;
+  }
+
+  const p = state.player;
+  let seenByGuard = null;
+
+  if (!p.hiddenSpot) {
+    for (const guard of state.guards) {
+      const dx = p.x - guard.x;
+      const dy = p.y - guard.y;
+      const dist = Math.hypot(dx, dy);
+      if (dist > GUARD_CONFIG.coneRange) {
+        continue;
+      }
+      const angleToPlayer = Math.atan2(dy, dx);
+      if (Math.abs(normalizeAngle(angleToPlayer - guard.angle)) > GUARD_CONFIG.coneHalfAngle) {
+        continue;
+      }
+      const ray = castWallRay(guard.x, guard.y, angleToPlayer, dist);
+      if (ray.dist >= dist - p.radius * 0.6) {
+        seenByGuard = guard;
+        break;
+      }
+    }
+  }
+
+  if (seenByGuard) {
+    state.sightExposure = Math.min(1, state.sightExposure + dt / GUARD_CONFIG.sightCatchTime);
+    seenByGuard.angle +=
+      normalizeAngle(Math.atan2(p.y - seenByGuard.y, p.x - seenByGuard.x) - seenByGuard.angle) *
+      (1 - Math.exp(-8 * dt));
+    if (state.sightExposure >= 1) {
+      state.spottedTimer = 0.75;
+      showBanner('SPOTTED! Resetting to Checkpoint', '#f87171', 1.2);
+      playDecoySound('land', 'high');
+    }
+  } else {
+    state.sightExposure = Math.max(0, state.sightExposure - dt * GUARD_CONFIG.sightDrainRate);
+  }
+}
+
 function update(dt) {
   state.elapsed += dt;
   state.frameCount += 1;
@@ -2924,12 +3563,16 @@ function update(dt) {
     state.fpsTimer = 0;
   }
 
-  updatePlayer(dt);
-  updateDecoys(dt);
+  if (state.spottedTimer <= 0 && !state.levelComplete) {
+    updatePlayer(dt);
+    updateDecoys(dt);
+  }
+  updateDynamicLevelElements(dt);
   for (const guard of state.guards) {
     updateGuard(guard, dt);
   }
   resolveSpriteCollisions(dt);
+  updateGuardSight(dt);
 
   for (let i = state.contactFlashes.length - 1; i >= 0; i -= 1) {
     const cf = state.contactFlashes[i];
@@ -2975,21 +3618,23 @@ function renderDynamicDetails() {
   const s = GAME_CONFIG.tileSize;
   const pulse = (Math.sin(state.elapsed * 2.1) + 1) / 2;
 
-  // Vault Core gentle pulse ring
-  const vaultX = 27.5 * s;
-  const vaultY = 9.5 * s;
-  ctx.save();
-  ctx.strokeStyle = `rgba(245, 158, 11, ${0.14 + pulse * 0.24})`;
-  ctx.lineWidth = 2;
-  ctx.beginPath();
-  ctx.arc(vaultX, vaultY, 16 + pulse * 10, 0, Math.PI * 2);
-  ctx.stroke();
+  // Vault Core gentle pulse ring (Stage 02 only)
+  if (MAP.vaultDecor) {
+    const vaultX = 27.5 * s;
+    const vaultY = 9.5 * s;
+    ctx.save();
+    ctx.strokeStyle = `rgba(245, 158, 11, ${0.14 + pulse * 0.24})`;
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.arc(vaultX, vaultY, 16 + pulse * 10, 0, Math.PI * 2);
+    ctx.stroke();
 
-  ctx.fillStyle = `rgba(245, 158, 11, ${0.4 + pulse * 0.35})`;
-  ctx.beginPath();
-  ctx.arc(vaultX, vaultY, 4.5, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.restore();
+    ctx.fillStyle = `rgba(245, 158, 11, ${0.4 + pulse * 0.35})`;
+    ctx.beginPath();
+    ctx.arc(vaultX, vaultY, 4.5, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  }
 
   // Subtle server rack blinking LEDs + shadow alcove breathing highlight
   ctx.save();
@@ -3479,6 +4124,144 @@ function renderGuardHearingRadii() {
   ctx.restore();
 }
 
+function renderTargets() {
+  if (state.targets.length === 0) {
+    return;
+  }
+
+  const pulse = (Math.sin(state.elapsed * 3.4) + 1) / 2;
+  ctx.save();
+  for (const t of state.targets) {
+    const colorRgb = t.hit ? '52, 211, 153' : '251, 191, 36';
+
+    // Outer pulsing target ring
+    ctx.strokeStyle = `rgba(${colorRgb}, ${(t.hit ? 0.45 : 0.35 + pulse * 0.45).toFixed(3)})`;
+    ctx.fillStyle = `rgba(${colorRgb}, ${(t.hit ? 0.14 : 0.08 + pulse * 0.08).toFixed(3)})`;
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.arc(t.x, t.y, t.radius + (t.hit ? 0 : pulse * 4), 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+
+    // Inner bullseye ring
+    ctx.strokeStyle = `rgba(${colorRgb}, 0.78)`;
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.arc(t.x, t.y, t.radius * 0.55, 0, Math.PI * 2);
+    ctx.stroke();
+
+    // Center mark
+    ctx.fillStyle = t.hit ? '#6ee7b7' : '#fde68a';
+    ctx.font = '700 13px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(t.hit ? '✓' : '◎', t.x, t.y + 0.5);
+  }
+  ctx.restore();
+}
+
+function renderBlockersAndGates() {
+  ctx.save();
+
+  // Moving armored blockers
+  for (const b of state.blockers) {
+    const isFast = b.tier === 'fast';
+    const accent = isFast ? '#f87171' : '#38bdf8';
+
+    // Contact shadow
+    ctx.fillStyle = 'rgba(2, 6, 23, 0.55)';
+    ctx.fillRect(b.x + 4, b.y + 5, b.rw, b.rh);
+
+    // Metallic barrier body
+    ctx.fillStyle = isFast ? '#2b1b22' : '#1b283a';
+    ctx.fillRect(b.x, b.y, b.rw, b.rh);
+    ctx.strokeStyle = accent;
+    ctx.lineWidth = 1.8;
+    ctx.strokeRect(b.x + 0.5, b.y + 0.5, b.rw - 1, b.rh - 1);
+
+    // Caution chevron stripes
+    drawHazardStripes(
+      ctx,
+      b.x + 3,
+      b.y + 4,
+      b.rw - 6,
+      b.rh - 8,
+      isFast ? 'rgba(248, 113, 113, 0.35)' : 'rgba(56, 189, 248, 0.25)'
+    );
+
+    // Direction LED indicator pointing toward current motion
+    const dir = b.vy >= 0 ? 1 : -1;
+    const cx = b.x + b.rw / 2;
+    const cy = b.y + b.rh / 2;
+    ctx.strokeStyle = accent;
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(cx - 6, cy - dir * 4);
+    ctx.lineTo(cx, cy + dir * 4);
+    ctx.lineTo(cx + 6, cy - dir * 4);
+    ctx.stroke();
+  }
+
+  // Sliding security gates (unlock & retract smoothly when training target is hit)
+  for (const g of state.gates) {
+    if (g.openProgress >= 0.99) {
+      continue;
+    }
+    const closedH = g.h * (1 - g.openProgress);
+    const barColor = g.unlocked ? '#34d399' : '#f59e0b';
+
+    ctx.fillStyle = 'rgba(2, 6, 23, 0.52)';
+    ctx.fillRect(g.baseX + 3, g.baseY + 2, g.w, closedH);
+
+    ctx.fillStyle = g.unlocked ? '#133229' : '#2e2414';
+    ctx.fillRect(g.baseX, g.baseY, g.w, closedH);
+    ctx.strokeStyle = barColor;
+    ctx.lineWidth = 2;
+    ctx.strokeRect(g.baseX + 0.5, g.baseY + 0.5, g.w - 1, closedH - 1);
+
+    if (closedH > 20) {
+      ctx.fillStyle = barColor;
+      ctx.beginPath();
+      ctx.arc(g.baseX + g.w / 2, g.baseY + closedH / 2, 4, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+
+  ctx.restore();
+}
+
+function renderCenterBanner() {
+  if (state.bannerTimer <= 0 || !state.bannerText) {
+    return;
+  }
+  const alpha = state.levelComplete
+    ? 0.96
+    : Math.min(1, state.bannerTimer / 0.5);
+  ctx.save();
+  ctx.globalAlpha = alpha;
+  ctx.font = '700 13px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+  const textW = ctx.measureText(state.bannerText).width;
+  const padX = 18;
+  const boxW = textW + padX * 2;
+  const boxH = 30;
+  const boxX = (GAME_CONFIG.width - boxW) / 2;
+  const boxY = 48;
+
+  ctx.fillStyle = 'rgba(11, 15, 23, 0.88)';
+  ctx.strokeStyle = state.bannerColor;
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  ctx.roundRect(boxX, boxY, boxW, boxH, 8);
+  ctx.fill();
+  ctx.stroke();
+
+  ctx.fillStyle = state.bannerColor;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(state.bannerText, GAME_CONFIG.width / 2, boxY + boxH / 2 + 0.5);
+  ctx.restore();
+}
+
 function renderGuardCones() {
   ctx.save();
   for (const guard of state.guards) {
@@ -3491,6 +4274,7 @@ function renderGuardCones() {
       guard.mode === 'alert' ||
       guard.mode === 'investigate' ||
       guard.mode === 'inspect';
+    const highAlert = state.sightExposure > 0.05;
     const grad = ctx.createRadialGradient(
       guard.x,
       guard.y,
@@ -3499,7 +4283,13 @@ function renderGuardCones() {
       guard.y,
       GUARD_CONFIG.coneRange
     );
-    if (investigating) {
+    if (highAlert) {
+      const rMix = Math.round(251 - state.sightExposure * 12);
+      const gMix = Math.round(146 - state.sightExposure * 78);
+      grad.addColorStop(0, `rgba(${rMix}, ${gMix}, 60, ${(0.28 + state.sightExposure * 0.22).toFixed(3)})`);
+      grad.addColorStop(0.55, `rgba(220, 38, 38, ${(0.12 + state.sightExposure * 0.14).toFixed(3)})`);
+      grad.addColorStop(1, 'rgba(220, 38, 38, 0)');
+    } else if (investigating) {
       grad.addColorStop(0, 'rgba(251, 146, 60, 0.3)');
       grad.addColorStop(0.55, 'rgba(234, 88, 12, 0.14)');
       grad.addColorStop(1, 'rgba(234, 88, 12, 0)');
@@ -3835,10 +4625,10 @@ function renderBezelHud(hoverText) {
   ctx.font = '600 12px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
   ctx.textBaseline = 'middle';
 
-  // Top outer wall bezel: title & compact environment legend
+  // Top outer wall bezel: stage title & compact environment legend
   ctx.textAlign = 'left';
   ctx.fillStyle = '#e2e8f0';
-  ctx.fillText('SECTOR 01  //  VAULT WING', 20, 15);
+  ctx.fillText(`${MAP.title}   [1/2: Stage  R: Reset]`, 20, 15);
 
   const legend = [
     { label: 'WALL', color: '#253247' },
@@ -3994,15 +4784,18 @@ function render() {
   ctx.restore();
 
   renderDynamicDetails();
+  renderTargets();
   renderNoiseEvents();
   renderFootstepRipples();
   renderGuardHearingRadii();
   renderDecoyAimPreview();
   renderGuardCones();
+  renderBlockersAndGates();
   renderDecoys();
   renderGuards();
   renderPlayer();
   renderContactFlashes();
+  renderCenterBanner();
   const hoverText = renderHoverInspector();
   renderBezelHud(hoverText);
 }
@@ -4027,9 +4820,7 @@ function gameLoop(timestamp) {
 }
 
 function init() {
-  for (const guard of state.guards) {
-    updateGuardCone(guard);
-  }
+  loadLevel(0);
   resizeCanvas();
   bindEvents();
   state.running = true;
