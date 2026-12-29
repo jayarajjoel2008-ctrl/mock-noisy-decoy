@@ -11,6 +11,16 @@ const GAME_CONFIG = {
   maxDpr: 2,
 };
 
+const PLAYER_CONFIG = {
+  spawnTileX: 3.5,
+  spawnTileY: 14.5,
+  radius: 13,
+  walkSpeed: 185,
+  sneakSpeed: 105,
+  turnSpeed: 16,
+  response: 22,
+};
+
 const FLOOR_TYPES = {
   carpet: {
     label: 'Carpet (Quiet)',
@@ -273,6 +283,23 @@ const state = {
   fps: 0,
   frameCount: 0,
   fpsTimer: 0,
+  player: {
+    x: PLAYER_CONFIG.spawnTileX * GAME_CONFIG.tileSize,
+    y: PLAYER_CONFIG.spawnTileY * GAME_CONFIG.tileSize,
+    vx: 0,
+    vy: 0,
+    radius: PLAYER_CONFIG.radius,
+    angle: 0,
+    moving: false,
+    sneaking: false,
+    hiddenSpot: null,
+    floor: null,
+    walkPhase: 0,
+    stepSide: 1,
+    prevStepCycle: 0,
+    cloakBlend: 0,
+  },
+  ripples: [],
   input: {
     keys: new Set(),
     pointer: {
@@ -1043,6 +1070,15 @@ function bindEvents() {
   }
 
   window.addEventListener('keydown', (event) => {
+    if (
+      event.code === 'ArrowUp' ||
+      event.code === 'ArrowDown' ||
+      event.code === 'ArrowLeft' ||
+      event.code === 'ArrowRight' ||
+      event.code === 'Space'
+    ) {
+      event.preventDefault();
+    }
     state.input.keys.add(event.code);
   });
 
@@ -1077,6 +1113,179 @@ function bindEvents() {
   });
 }
 
+function normalizeAngle(angle) {
+  let a = angle;
+  while (a > Math.PI) a -= Math.PI * 2;
+  while (a < -Math.PI) a += Math.PI * 2;
+  return a;
+}
+
+function resolvePlayerWallCollisions(x, y, radius) {
+  const s = GAME_CONFIG.tileSize;
+  let rx = x;
+  let ry = y;
+
+  // Two passes resolve corner contacts cleanly without jitter.
+  for (let pass = 0; pass < 2; pass += 1) {
+    const minCol = Math.floor((rx - radius) / s) - 1;
+    const maxCol = Math.floor((rx + radius) / s) + 1;
+    const minRow = Math.floor((ry - radius) / s) - 1;
+    const maxRow = Math.floor((ry + radius) / s) + 1;
+
+    for (let row = minRow; row <= maxRow; row += 1) {
+      for (let col = minCol; col <= maxCol; col += 1) {
+        if (!isWallTile(col, row)) {
+          continue;
+        }
+        const left = col * s;
+        const top = row * s;
+        const right = left + s;
+        const bottom = top + s;
+
+        const closestX = Math.max(left, Math.min(rx, right));
+        const closestY = Math.max(top, Math.min(ry, bottom));
+        const dx = rx - closestX;
+        const dy = ry - closestY;
+        const distSq = dx * dx + dy * dy;
+
+        if (distSq < radius * radius) {
+          if (distSq > 1e-8) {
+            const dist = Math.sqrt(distSq);
+            const push = radius - dist;
+            rx += (dx / dist) * push;
+            ry += (dy / dist) * push;
+          } else {
+            // Center is inside a wall tile; push out via the shallowest axis.
+            const penLeft = Math.abs(rx - left);
+            const penRight = Math.abs(right - rx);
+            const penTop = Math.abs(ry - top);
+            const penBottom = Math.abs(bottom - ry);
+            const minPen = Math.min(penLeft, penRight, penTop, penBottom);
+            if (minPen === penLeft) rx = left - radius;
+            else if (minPen === penRight) rx = right + radius;
+            else if (minPen === penTop) ry = top - radius;
+            else ry = bottom + radius;
+          }
+        }
+      }
+    }
+  }
+
+  return { x: rx, y: ry };
+}
+
+function spawnFootstepRipple(x, y, floorType, sneaking) {
+  const noiseLevel = floorType ? FLOOR_TYPES[floorType].noise : 'medium';
+  let maxRadius = 22;
+  let color = '148, 163, 184';
+  let alpha = 0.28;
+
+  if (noiseLevel === 'high') {
+    maxRadius = sneaking ? 32 : 58;
+    color = '245, 158, 11';
+    alpha = sneaking ? 0.34 : 0.52;
+  } else if (noiseLevel === 'low') {
+    maxRadius = sneaking ? 10 : 15;
+    color = '125, 211, 252';
+    alpha = sneaking ? 0.14 : 0.22;
+  } else if (sneaking) {
+    maxRadius = 14;
+    alpha = 0.18;
+  }
+
+  state.ripples.push({
+    x,
+    y,
+    radius: 5,
+    maxRadius,
+    life: 0,
+    duration: noiseLevel === 'high' ? 0.65 : 0.45,
+    color,
+    alpha,
+  });
+}
+
+function updatePlayer(dt) {
+  const player = state.player;
+  const keys = state.input.keys;
+
+  let inputX = 0;
+  let inputY = 0;
+  if (keys.has('KeyA') || keys.has('ArrowLeft')) inputX -= 1;
+  if (keys.has('KeyD') || keys.has('ArrowRight')) inputX += 1;
+  if (keys.has('KeyW') || keys.has('ArrowUp')) inputY -= 1;
+  if (keys.has('KeyS') || keys.has('ArrowDown')) inputY += 1;
+
+  const inputLen = Math.hypot(inputX, inputY);
+  if (inputLen > 0) {
+    inputX /= inputLen;
+    inputY /= inputLen;
+  }
+
+  player.sneaking = keys.has('ShiftLeft') || keys.has('ShiftRight');
+  const maxSpeed = player.sneaking ? PLAYER_CONFIG.sneakSpeed : PLAYER_CONFIG.walkSpeed;
+
+  const targetVx = inputX * maxSpeed;
+  const targetVy = inputY * maxSpeed;
+  const blend = 1 - Math.exp(-PLAYER_CONFIG.response * dt);
+  player.vx += (targetVx - player.vx) * blend;
+  player.vy += (targetVy - player.vy) * blend;
+
+  if (Math.hypot(player.vx, player.vy) < 2 && inputLen === 0) {
+    player.vx = 0;
+    player.vy = 0;
+  }
+
+  const prevX = player.x;
+  const prevY = player.y;
+  const resolved = resolvePlayerWallCollisions(
+    player.x + player.vx * dt,
+    player.y + player.vy * dt,
+    player.radius
+  );
+  player.x = resolved.x;
+  player.y = resolved.y;
+
+  const movedDist = Math.hypot(player.x - prevX, player.y - prevY);
+  const actualSpeed = dt > 0 ? movedDist / dt : 0;
+  player.moving = actualSpeed > 12;
+
+  if (inputLen > 0) {
+    const targetAngle = Math.atan2(inputY, inputX);
+    const diff = normalizeAngle(targetAngle - player.angle);
+    player.angle += diff * (1 - Math.exp(-PLAYER_CONFIG.turnSpeed * dt));
+  }
+
+  const col = Math.floor(player.x / GAME_CONFIG.tileSize);
+  const row = Math.floor(player.y / GAME_CONFIG.tileSize);
+  player.floor = getFloorAt(col, row);
+  player.hiddenSpot = getHidingSpotAt(col, row);
+
+  const targetCloak = player.hiddenSpot ? 1 : 0;
+  player.cloakBlend += (targetCloak - player.cloakBlend) * (1 - Math.exp(-12 * dt));
+
+  if (player.moving) {
+    const strideRate = player.sneaking ? 7.2 : 11.2;
+    player.walkPhase += dt * strideRate;
+    const stepCycle = Math.floor(player.walkPhase / Math.PI);
+    if (stepCycle !== player.prevStepCycle) {
+      player.prevStepCycle = stepCycle;
+      player.stepSide *= -1;
+      const offsetX = -Math.sin(player.angle) * 4 * player.stepSide;
+      const offsetY = Math.cos(player.angle) * 4 * player.stepSide;
+      spawnFootstepRipple(
+        player.x + offsetX,
+        player.y + offsetY,
+        player.floor ? player.floor.type : null,
+        player.sneaking
+      );
+    }
+  } else {
+    player.walkPhase *= 0.85;
+    player.prevStepCycle = Math.floor(player.walkPhase / Math.PI);
+  }
+}
+
 function update(dt) {
   state.elapsed += dt;
   state.frameCount += 1;
@@ -1086,6 +1295,19 @@ function update(dt) {
     state.fps = Math.round(state.frameCount / state.fpsTimer);
     state.frameCount = 0;
     state.fpsTimer = 0;
+  }
+
+  updatePlayer(dt);
+
+  for (let i = state.ripples.length - 1; i >= 0; i -= 1) {
+    const ripple = state.ripples[i];
+    ripple.life += dt;
+    if (ripple.life >= ripple.duration) {
+      state.ripples.splice(i, 1);
+      continue;
+    }
+    const t = ripple.life / ripple.duration;
+    ripple.radius = 5 + (ripple.maxRadius - 5) * (1 - (1 - t) * (1 - t));
   }
 
   for (const mote of dustMotes) {
@@ -1156,9 +1378,179 @@ function renderDynamicDetails() {
   ctx.restore();
 }
 
+function renderFootstepRipples() {
+  if (state.ripples.length === 0) {
+    return;
+  }
+
+  ctx.save();
+  for (const ripple of state.ripples) {
+    const t = ripple.life / ripple.duration;
+    const alpha = ripple.alpha * (1 - t);
+    ctx.strokeStyle = `rgba(${ripple.color}, ${alpha.toFixed(3)})`;
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.arc(ripple.x, ripple.y, ripple.radius, 0, Math.PI * 2);
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
+function renderPlayer() {
+  const p = state.player;
+  const hidden = p.cloakBlend > 0.25;
+  const stride = p.moving ? Math.sin(p.walkPhase) : 0;
+  const crouchScale = 1 - (p.sneaking ? 0.08 : 0) - p.cloakBlend * 0.06;
+  const bob = p.moving ? Math.abs(Math.sin(p.walkPhase)) * 0.7 : Math.sin(state.elapsed * 2.4) * 0.25;
+  const onLoudFloor = p.floor && FLOOR_TYPES[p.floor.type].noise === 'high';
+
+  const accentColor = hidden ? '#5eead4' : onLoudFloor ? '#fbbf24' : '#38bdf8';
+  const rimRgb = hidden ? '94, 234, 212' : onLoudFloor ? '245, 158, 11' : '56, 189, 248';
+
+  ctx.save();
+  ctx.translate(p.x, p.y);
+
+  // Subtle status ring around feet
+  ctx.save();
+  ctx.strokeStyle = `rgba(${rimRgb}, ${hidden ? 0.55 : p.sneaking ? 0.42 : 0.28})`;
+  ctx.lineWidth = hidden ? 1.8 : 1.25;
+  if (p.sneaking && !hidden) {
+    ctx.setLineDash([4, 4]);
+  }
+  ctx.beginPath();
+  ctx.arc(0, 0, p.radius + 3.5, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.setLineDash([]);
+  ctx.restore();
+
+  // Ground contact shadow (offset toward bottom-right like wall shadows)
+  ctx.fillStyle = `rgba(2, 6, 23, ${hidden ? 0.35 : 0.52})`;
+  ctx.beginPath();
+  ctx.ellipse(2.5, 3.5, 12.5 * crouchScale, 10.5 * crouchScale, p.angle, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.rotate(p.angle);
+  ctx.scale(crouchScale + bob * 0.02, crouchScale - bob * 0.015);
+  ctx.globalAlpha = 1 - p.cloakBlend * 0.34;
+
+  // Faint forward directional chevron
+  ctx.strokeStyle = `rgba(${rimRgb}, ${hidden ? 0.3 : 0.5})`;
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  ctx.moveTo(19, -4);
+  ctx.lineTo(23.5, 0);
+  ctx.lineTo(19, 4);
+  ctx.stroke();
+
+  // Animated boots peeking beneath shoulders during walk cycle
+  const footSwing = stride * (p.sneaking ? 3.8 : 6.2);
+  ctx.fillStyle = '#0f172a';
+  ctx.strokeStyle = 'rgba(148, 163, 184, 0.25)';
+  ctx.lineWidth = 0.8;
+  ctx.beginPath();
+  ctx.ellipse(footSwing, -5.5, 4.4, 2.7, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.ellipse(-footSwing, 5.5, 4.4, 2.7, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.stroke();
+
+  // Tactical decoy pack on the operative's back
+  ctx.fillStyle = '#111827';
+  ctx.strokeStyle = '#475569';
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.roundRect(-12, -6.5, 7.5, 13, 2.5);
+  ctx.fill();
+  ctx.stroke();
+
+  // Tiny decoy rig status LED on pack
+  ctx.fillStyle = accentColor;
+  ctx.beginPath();
+  ctx.arc(-8.5, 0, 1.5, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Arms / gloved hands swinging subtly opposite feet
+  const armSwing = -stride * (p.sneaking ? 2.2 : 4.2);
+  const armReach = p.sneaking ? 7.5 : 5.5;
+  ctx.fillStyle = '#293a52';
+  ctx.beginPath();
+  ctx.ellipse(armReach * 0.4 + armSwing, -9.8, 4.6, 2.6, 0.25, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.beginPath();
+  ctx.ellipse(armReach * 0.4 - armSwing, 9.8, 4.6, 2.6, -0.25, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.fillStyle = '#0f172a';
+  ctx.beginPath();
+  ctx.arc(armReach + armSwing * 0.7, -8.5, 2.4, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.beginPath();
+  ctx.arc(armReach - armSwing * 0.7, 8.5, 2.4, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Broad tapered shoulders / stealth coat
+  ctx.fillStyle = hidden ? '#193238' : '#24364e';
+  ctx.strokeStyle = hidden ? '#2dd4bf' : '#64748b';
+  ctx.lineWidth = 1.25;
+  ctx.beginPath();
+  ctx.moveTo(-6, -9.5);
+  ctx.quadraticCurveTo(0, -12, 5.5, -8.5);
+  ctx.quadraticCurveTo(8, 0, 5.5, 8.5);
+  ctx.quadraticCurveTo(0, 12, -6, 9.5);
+  ctx.quadraticCurveTo(-7.8, 0, -6, -9.5);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+
+  // Shoulder trim stripes for strong figure-ground contrast
+  ctx.strokeStyle = `rgba(${rimRgb}, 0.75)`;
+  ctx.lineWidth = 1.6;
+  ctx.beginPath();
+  ctx.moveTo(-2.5, -9);
+  ctx.lineTo(2.5, -7.8);
+  ctx.moveTo(-2.5, 9);
+  ctx.lineTo(2.5, 7.8);
+  ctx.stroke();
+
+  // Hooded head / helmet
+  ctx.fillStyle = '#0e1624';
+  ctx.strokeStyle = hidden ? '#5eead4' : '#94a3b8';
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.arc(1.2, 0, 7.2, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.stroke();
+
+  // Helmet specular highlight arc
+  ctx.strokeStyle = 'rgba(226, 232, 240, 0.35)';
+  ctx.lineWidth = 1.2;
+  ctx.beginPath();
+  ctx.arc(0.4, 0, 5.2, Math.PI * 0.75, Math.PI * 1.45);
+  ctx.stroke();
+
+  // Glowing tactical stealth visor
+  ctx.fillStyle = accentColor;
+  ctx.beginPath();
+  ctx.moveTo(5.6, -4.4);
+  ctx.quadraticCurveTo(9.2, 0, 5.6, 4.4);
+  ctx.quadraticCurveTo(6.9, 0, 5.6, -4.4);
+  ctx.closePath();
+  ctx.fill();
+
+  ctx.fillStyle = '#e0f2fe';
+  ctx.beginPath();
+  ctx.arc(7.1, -1.6, 0.9, 0, Math.PI * 2);
+  ctx.arc(7.1, 1.6, 0.9, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.restore();
+}
+
 function renderHoverInspector() {
   if (!state.input.pointer.inside) {
-    return 'Hover map to inspect walls, floors & cover';
+    return 'WASD / Arrows: Move  |  Shift: Sneak  |  Hover map to inspect';
   }
 
   const s = GAME_CONFIG.tileSize;
@@ -1236,18 +1628,38 @@ function renderBezelHud(hoverText) {
     lx -= labelW + 30;
   }
 
-  // Bottom outer wall bezel: live inspection + map stats
+  // Bottom outer wall bezel: controls/inspection + player status & FPS
   ctx.textAlign = 'left';
   ctx.fillStyle = '#cbd5e1';
   ctx.fillText(hoverText, 20, height - 20);
 
+  const p = state.player;
+  let statusText = 'EXPOSED';
+  let statusColor = '#94a3b8';
+  if (p.hiddenSpot) {
+    statusText = `HIDDEN (${p.hiddenSpot.label})`;
+    statusColor = '#5eead4';
+  } else if (p.floor && FLOOR_TYPES[p.floor.type].noise === 'high') {
+    statusText = p.sneaking ? 'SNEAK (LOUD GRATE)' : 'LOUD (GRATE)';
+    statusColor = '#fbbf24';
+  } else if (p.sneaking) {
+    statusText = 'SNEAK';
+    statusColor = '#7dd3fc';
+  } else if (p.floor && FLOOR_TYPES[p.floor.type].noise === 'low') {
+    statusText = 'QUIET (CARPET)';
+    statusColor = '#93c5fd';
+  } else if (p.moving) {
+    statusText = 'MOVING';
+    statusColor = '#cbd5e1';
+  }
+
   ctx.textAlign = 'right';
+  const fpsLabel = `  |  ${state.fps} FPS`;
   ctx.fillStyle = '#94a3b8';
-  ctx.fillText(
-    `${MAP.floors.length} Zones  |  ${MAP.hidingSpots.length} Hiding Spots  |  ${state.fps} FPS`,
-    width - 20,
-    height - 20
-  );
+  ctx.fillText(fpsLabel, width - 20, height - 20);
+  const fpsW = ctx.measureText(fpsLabel).width;
+  ctx.fillStyle = statusColor;
+  ctx.fillText(statusText, width - 20 - fpsW, height - 20);
   ctx.restore();
 }
 
@@ -1259,6 +1671,8 @@ function render() {
   ctx.restore();
 
   renderDynamicDetails();
+  renderFootstepRipples();
+  renderPlayer();
   const hoverText = renderHoverInspector();
   renderBezelHud(hoverText);
 }
