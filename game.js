@@ -474,6 +474,17 @@ const state = {
   decoys: [],
   noiseEvents: [],
   landingSparks: [],
+  contactFlashes: [],
+  collisions: {
+    wall: false,
+    object: null,
+    guard: null,
+    decoy: null,
+    label: '',
+    bumpCooldown: 0,
+    decoyBumpCooldown: 0,
+    lastHitTimer: 0,
+  },
   guards: createGuards(),
   ripples: [],
   input: {
@@ -497,12 +508,85 @@ function getFloorAt(col, row) {
   return null;
 }
 
+const SOLID_OBJECT_TYPES = new Set(['locker', 'crates', 'server_rack']);
+
+// Exact pixel bounding boxes for solid prop objects (inset to match drawn art).
+const OBJECT_COLLIDERS = MAP.hidingSpots
+  .filter((spot) => SOLID_OBJECT_TYPES.has(spot.type))
+  .map((spot) => {
+    const px = tileRectToPx(spot);
+    const pad = spot.type === 'server_rack' ? 4 : 5;
+    return {
+      id: spot.id,
+      type: spot.type,
+      label: spot.label,
+      tileX: spot.x,
+      tileY: spot.y,
+      tileW: spot.w,
+      tileH: spot.h,
+      x: px.x + pad,
+      y: px.y + pad,
+      w: px.w - pad * 2,
+      h: px.h - pad * 2,
+    };
+  });
+
+const objectGrid = new Uint8Array(GAME_CONFIG.cols * GAME_CONFIG.rows);
+for (const obj of OBJECT_COLLIDERS) {
+  for (let row = obj.tileY; row < obj.tileY + obj.tileH; row += 1) {
+    for (let col = obj.tileX; col < obj.tileX + obj.tileW; col += 1) {
+      if (col >= 0 && col < GAME_CONFIG.cols && row >= 0 && row < GAME_CONFIG.rows) {
+        objectGrid[row * GAME_CONFIG.cols + col] = 1;
+      }
+    }
+  }
+}
+
+function isObjectTile(col, row) {
+  if (col < 0 || col >= GAME_CONFIG.cols || row < 0 || row >= GAME_CONFIG.rows) {
+    return false;
+  }
+  return objectGrid[row * GAME_CONFIG.cols + col] === 1;
+}
+
+function isNavBlocked(col, row) {
+  return isWallTile(col, row) || isObjectTile(col, row);
+}
+
 function getHidingSpotAt(col, row) {
   for (const spot of MAP.hidingSpots) {
     if (col >= spot.x && col < spot.x + spot.w && row >= spot.y && row < spot.y + spot.h) {
       return spot;
     }
   }
+  return null;
+}
+
+function getHidingSpotForEntity(x, y, radius) {
+  const s = GAME_CONFIG.tileSize;
+  const col = Math.floor(x / s);
+  const row = Math.floor(y / s);
+
+  // Inside a walkable concealment spot (shadow alcove, foliage planter, curtain).
+  for (const spot of MAP.hidingSpots) {
+    if (SOLID_OBJECT_TYPES.has(spot.type)) {
+      continue;
+    }
+    if (col >= spot.x && col < spot.x + spot.w && row >= spot.y && row < spot.y + spot.h) {
+      return spot;
+    }
+  }
+
+  // Tucked flush beside a solid cover object (locker, crates, server rack).
+  const hideMargin = radius + 10;
+  for (const obj of OBJECT_COLLIDERS) {
+    const closestX = Math.max(obj.x, Math.min(x, obj.x + obj.w));
+    const closestY = Math.max(obj.y, Math.min(y, obj.y + obj.h));
+    if (Math.hypot(x - closestX, y - closestY) <= hideMargin) {
+      return { id: obj.id, type: obj.type, label: obj.label, x: obj.tileX, y: obj.tileY, w: obj.tileW, h: obj.tileH };
+    }
+  }
+
   return null;
 }
 
@@ -1311,10 +1395,100 @@ function normalizeAngle(angle) {
   return a;
 }
 
-function resolveWallCollisions(x, y, radius) {
+function resolveCircleRectCollision(cx, cy, radius, left, top, right, bottom) {
+  const closestX = Math.max(left, Math.min(cx, right));
+  const closestY = Math.max(top, Math.min(cy, bottom));
+  const dx = cx - closestX;
+  const dy = cy - closestY;
+  const distSq = dx * dx + dy * dy;
+
+  if (distSq >= radius * radius) {
+    return { x: cx, y: cy, hit: false, nx: 0, ny: 0, contactX: closestX, contactY: closestY };
+  }
+
+  if (distSq > 1e-8) {
+    const dist = Math.sqrt(distSq);
+    const nx = dx / dist;
+    const ny = dy / dist;
+    const push = radius - dist;
+    return {
+      x: cx + nx * push,
+      y: cy + ny * push,
+      hit: true,
+      nx,
+      ny,
+      contactX: closestX,
+      contactY: closestY,
+    };
+  }
+
+  // Circle center fell inside the rectangle; push out along the shallowest axis.
+  const penLeft = Math.abs(cx - left);
+  const penRight = Math.abs(right - cx);
+  const penTop = Math.abs(cy - top);
+  const penBottom = Math.abs(bottom - cy);
+  const minPen = Math.min(penLeft, penRight, penTop, penBottom);
+  if (minPen === penLeft) return { x: left - radius, y: cy, hit: true, nx: -1, ny: 0, contactX: left, contactY: cy };
+  if (minPen === penRight) return { x: right + radius, y: cy, hit: true, nx: 1, ny: 0, contactX: right, contactY: cy };
+  if (minPen === penTop) return { x: cx, y: top - radius, hit: true, nx: 0, ny: -1, contactX: cx, contactY: top };
+  return { x: cx, y: bottom + radius, hit: true, nx: 0, ny: 1, contactX: cx, contactY: bottom };
+}
+
+function resolveCirclePairCollision(a, b, pushA = 0.5, pushB = 0.5) {
+  const dx = b.x - a.x;
+  const dy = b.y - a.y;
+  const minDist = a.radius + b.radius;
+  const distSq = dx * dx + dy * dy;
+
+  if (distSq >= minDist * minDist) {
+    return { hit: false, nx: 0, ny: 0, overlap: 0, contactX: 0, contactY: 0 };
+  }
+
+  let nx = 1;
+  let ny = 0;
+  let dist = 0;
+  if (distSq > 1e-8) {
+    dist = Math.sqrt(distSq);
+    nx = dx / dist;
+    ny = dy / dist;
+  }
+
+  const overlap = minDist - dist;
+  a.x -= nx * overlap * pushA;
+  a.y -= ny * overlap * pushA;
+  b.x += nx * overlap * pushB;
+  b.y += ny * overlap * pushB;
+
+  return {
+    hit: true,
+    nx,
+    ny,
+    overlap,
+    contactX: a.x + nx * a.radius,
+    contactY: a.y + ny * a.radius,
+  };
+}
+
+function spawnContactFlash(x, y, colorRgb, maxRadius = 14) {
+  state.contactFlashes.push({
+    x,
+    y,
+    radius: 3,
+    maxRadius,
+    life: 0,
+    duration: 0.28,
+    colorRgb,
+  });
+}
+
+function resolveWallCollisions(x, y, radius, includeObjects = true) {
   const s = GAME_CONFIG.tileSize;
   let rx = x;
   let ry = y;
+  let hitWall = false;
+  let hitObject = false;
+  let lastWallNormal = { x: 0, y: 0 };
+  const objects = [];
 
   // Two passes resolve corner contacts cleanly without jitter.
   for (let pass = 0; pass < 2; pass += 1) {
@@ -1330,39 +1504,40 @@ function resolveWallCollisions(x, y, radius) {
         }
         const left = col * s;
         const top = row * s;
-        const right = left + s;
-        const bottom = top + s;
+        const res = resolveCircleRectCollision(rx, ry, radius, left, top, left + s, top + s);
+        if (res.hit) {
+          rx = res.x;
+          ry = res.y;
+          hitWall = true;
+          lastWallNormal = { x: res.nx, y: res.ny };
+        }
+      }
+    }
 
-        const closestX = Math.max(left, Math.min(rx, right));
-        const closestY = Math.max(top, Math.min(ry, bottom));
-        const dx = rx - closestX;
-        const dy = ry - closestY;
-        const distSq = dx * dx + dy * dy;
-
-        if (distSq < radius * radius) {
-          if (distSq > 1e-8) {
-            const dist = Math.sqrt(distSq);
-            const push = radius - dist;
-            rx += (dx / dist) * push;
-            ry += (dy / dist) * push;
-          } else {
-            // Center is inside a wall tile; push out via the shallowest axis.
-            const penLeft = Math.abs(rx - left);
-            const penRight = Math.abs(right - rx);
-            const penTop = Math.abs(ry - top);
-            const penBottom = Math.abs(bottom - ry);
-            const minPen = Math.min(penLeft, penRight, penTop, penBottom);
-            if (minPen === penLeft) rx = left - radius;
-            else if (minPen === penRight) rx = right + radius;
-            else if (minPen === penTop) ry = top - radius;
-            else ry = bottom + radius;
+    if (includeObjects) {
+      for (const obj of OBJECT_COLLIDERS) {
+        const res = resolveCircleRectCollision(
+          rx,
+          ry,
+          radius,
+          obj.x,
+          obj.y,
+          obj.x + obj.w,
+          obj.y + obj.h
+        );
+        if (res.hit) {
+          rx = res.x;
+          ry = res.y;
+          hitObject = true;
+          if (!objects.includes(obj)) {
+            objects.push(obj);
           }
         }
       }
     }
   }
 
-  return { x: rx, y: ry };
+  return { x: rx, y: ry, hitWall, hitObject, objects, wallNormal: lastWallNormal };
 }
 
 function spawnFootstepRipple(x, y, floorType, sneaking) {
@@ -1442,6 +1617,17 @@ function updatePlayer(dt) {
   player.x = resolved.x;
   player.y = resolved.y;
 
+  // Record wall and solid object contacts from player movement.
+  state.collisions.wall = resolved.hitWall;
+  state.collisions.object = resolved.objects.length > 0 ? resolved.objects[0] : null;
+  if (resolved.hitObject) {
+    state.collisions.label = `Contact: ${resolved.objects[0].label}`;
+    state.collisions.lastHitTimer = 0.45;
+  } else if (resolved.hitWall) {
+    state.collisions.label = 'Contact: Wall';
+    state.collisions.lastHitTimer = 0.35;
+  }
+
   const movedDist = Math.hypot(player.x - prevX, player.y - prevY);
   const actualSpeed = dt > 0 ? movedDist / dt : 0;
   player.moving = actualSpeed > 12;
@@ -1455,7 +1641,7 @@ function updatePlayer(dt) {
   const col = Math.floor(player.x / GAME_CONFIG.tileSize);
   const row = Math.floor(player.y / GAME_CONFIG.tileSize);
   player.floor = getFloorAt(col, row);
-  player.hiddenSpot = getHidingSpotAt(col, row);
+  player.hiddenSpot = getHidingSpotForEntity(player.x, player.y, player.radius);
 
   const targetCloak = player.hiddenSpot ? 1 : 0;
   player.cloakBlend += (targetCloak - player.cloakBlend) * (1 - Math.exp(-12 * dt));
@@ -1701,21 +1887,24 @@ function createBallisticParams(startX, startY, targetX, targetY) {
 function stepBallisticBody(body, dt) {
   const nextX = body.x + body.vx * dt;
   const nextY = body.y + body.vy * dt;
+  const r = DECOY_CONFIG.radius;
+  const lowEnoughForObject = body.z <= 28;
 
   const hitWallX =
     Math.abs(body.vx) > 1e-4 &&
     isWallTile(
-      Math.floor((nextX + Math.sign(body.vx) * DECOY_CONFIG.radius) / GAME_CONFIG.tileSize),
+      Math.floor((nextX + Math.sign(body.vx) * r) / GAME_CONFIG.tileSize),
       Math.floor(body.y / GAME_CONFIG.tileSize)
     );
   const hitWallY =
     Math.abs(body.vy) > 1e-4 &&
     isWallTile(
       Math.floor(body.x / GAME_CONFIG.tileSize),
-      Math.floor((nextY + Math.sign(body.vy) * DECOY_CONFIG.radius) / GAME_CONFIG.tileSize)
+      Math.floor((nextY + Math.sign(body.vy) * r) / GAME_CONFIG.tileSize)
     );
 
   let bounced = false;
+  let bounceObject = null;
   if (hitWallX) {
     body.vx = -body.vx * DECOY_CONFIG.restitution;
     bounced = true;
@@ -1730,7 +1919,33 @@ function stepBallisticBody(body, dt) {
     body.y = nextY;
   }
 
-  const safe = resolveWallCollisions(body.x, body.y, DECOY_CONFIG.radius);
+  // Also bounce low-flying decoys off solid cover objects (lockers, crates, server racks).
+  if (lowEnoughForObject) {
+    for (const obj of OBJECT_COLLIDERS) {
+      const res = resolveCircleRectCollision(
+        body.x,
+        body.y,
+        r,
+        obj.x,
+        obj.y,
+        obj.x + obj.w,
+        obj.y + obj.h
+      );
+      if (res.hit) {
+        body.x = res.x;
+        body.y = res.y;
+        const vn = body.vx * res.nx + body.vy * res.ny;
+        if (vn < 0) {
+          body.vx -= (1 + DECOY_CONFIG.restitution) * vn * res.nx;
+          body.vy -= (1 + DECOY_CONFIG.restitution) * vn * res.ny;
+        }
+        bounced = true;
+        bounceObject = obj;
+      }
+    }
+  }
+
+  const safe = resolveWallCollisions(body.x, body.y, r, lowEnoughForObject);
   body.x = safe.x;
   body.y = safe.y;
 
@@ -1747,7 +1962,7 @@ function stepBallisticBody(body, dt) {
     body.z = 0;
   }
 
-  return { bounced, landed };
+  return { bounced, landed, bounceObject };
 }
 
 function getThrowOriginAndTarget(rawX, rawY) {
@@ -1993,8 +2208,31 @@ function spawnNoiseRing(x, y, maxRadius, tier, isBounce) {
   });
 }
 
-function findTilePath(startCol, startRow, goalCol, goalRow) {
-  if (isWallTile(goalCol, goalRow)) {
+function findNearestWalkableTile(col, row) {
+  if (!isNavBlocked(col, row)) {
+    return { col, row };
+  }
+  const cols = GAME_CONFIG.cols;
+  const rows = GAME_CONFIG.rows;
+  for (let radius = 1; radius <= 3; radius += 1) {
+    for (let dy = -radius; dy <= radius; dy += 1) {
+      for (let dx = -radius; dx <= radius; dx += 1) {
+        const nc = col + dx;
+        const nr = row + dy;
+        if (nc >= 0 && nc < cols && nr >= 0 && nr < rows && !isNavBlocked(nc, nr)) {
+          return { col: nc, row: nr };
+        }
+      }
+    }
+  }
+  return { col, row };
+}
+
+function findTilePath(startCol, startRow, rawGoalCol, rawGoalRow) {
+  const goal = findNearestWalkableTile(rawGoalCol, rawGoalRow);
+  const goalCol = goal.col;
+  const goalRow = goal.row;
+  if (isNavBlocked(goalCol, goalRow)) {
     return null;
   }
   const cols = GAME_CONFIG.cols;
@@ -2031,7 +2269,7 @@ function findTilePath(startCol, startRow, goalCol, goalRow) {
     for (const [dx, dy] of dirs) {
       const nx = cx + dx;
       const ny = cy + dy;
-      if (nx < 0 || nx >= cols || ny < 0 || ny >= rows || isWallTile(nx, ny)) {
+      if (nx < 0 || nx >= cols || ny < 0 || ny >= rows || isNavBlocked(nx, ny)) {
         continue;
       }
       const nextKey = ny * cols + nx;
@@ -2244,8 +2482,40 @@ function updateDecoys(dt) {
         const prevBounces = decoy.bounces;
         const step = stepBallisticBody(decoy, subDt);
 
-        if (step.bounced && decoy.bounces > prevBounces) {
+        // Live airborne decoy-vs-guard collision check (deflects and alerts guard).
+        let hitGuard = false;
+        if (decoy.z <= 28) {
+          for (const guard of state.guards) {
+            const decoyCircle = { x: decoy.x, y: decoy.y, radius: DECOY_CONFIG.radius };
+            const hit = resolveCirclePairCollision(decoyCircle, guard, 1, 0);
+            if (hit.hit) {
+              decoy.x = decoyCircle.x;
+              decoy.y = decoyCircle.y;
+              const vn = decoy.vx * hit.nx + decoy.vy * hit.ny;
+              if (vn > 0) {
+                decoy.vx -= (1 + DECOY_CONFIG.restitution) * vn * hit.nx;
+                decoy.vy -= (1 + DECOY_CONFIG.restitution) * vn * hit.ny;
+              }
+              if (decoy.bounces < 2) {
+                decoy.bounces += 1;
+                decoy.vz *= 0.65;
+              }
+              hitGuard = true;
+              spawnContactFlash(hit.contactX, hit.contactY - decoy.z * 0.4, '248, 113, 113', 16);
+              generateNoise(decoy.x, decoy.y, DECOY_CONFIG.wallBounceNoise, 'medium', 'bounce');
+              break;
+            }
+          }
+        }
+
+        if (!hitGuard && step.bounced && decoy.bounces > prevBounces) {
           spawnLandingSparks(decoy.x, decoy.y - decoy.z * 0.5, '226, 232, 240', 4);
+          spawnContactFlash(
+            decoy.x,
+            decoy.y - decoy.z * 0.4,
+            step.bounceObject ? '94, 234, 212' : '148, 163, 184',
+            12
+          );
           generateNoise(decoy.x, decoy.y, DECOY_CONFIG.wallBounceNoise, 'medium', 'bounce');
         }
 
@@ -2548,6 +2818,101 @@ function updateGuard(guard, dt) {
   updateGuardCone(guard);
 }
 
+function resolveSpriteCollisions(dt) {
+  const c = state.collisions;
+  c.guard = null;
+  c.decoy = null;
+  c.bumpCooldown = Math.max(0, c.bumpCooldown - dt);
+  c.decoyBumpCooldown = Math.max(0, c.decoyBumpCooldown - dt);
+  c.lastHitTimer = Math.max(0, c.lastHitTimer - dt);
+  if (c.lastHitTimer === 0 && !c.wall && !c.object) {
+    c.label = '';
+  }
+
+  const player = state.player;
+  let bumpedGuard = null;
+  let bumpContact = null;
+
+  // Two passes settle crowded multi-sprite contacts (e.g. player between two guards).
+  for (let pass = 0; pass < 2; pass += 1) {
+    // Guard-vs-guard solid separation so investigating guards never overlap.
+    for (let i = 0; i < state.guards.length; i += 1) {
+      for (let j = i + 1; j < state.guards.length; j += 1) {
+        const pair = resolveCirclePairCollision(state.guards[i], state.guards[j], 0.5, 0.5);
+        if (pair.hit) {
+          const safeA = resolveWallCollisions(state.guards[i].x, state.guards[i].y, state.guards[i].radius);
+          const safeB = resolveWallCollisions(state.guards[j].x, state.guards[j].y, state.guards[j].radius);
+          state.guards[i].x = safeA.x;
+          state.guards[i].y = safeA.y;
+          state.guards[j].x = safeB.x;
+          state.guards[j].y = safeB.y;
+        }
+      }
+    }
+
+    // Player-vs-guard solid separation.
+    for (const guard of state.guards) {
+      const pair = resolveCirclePairCollision(player, guard, 0.72, 0.28);
+      if (!pair.hit) {
+        continue;
+      }
+      const safeP = resolveWallCollisions(player.x, player.y, player.radius);
+      const safeG = resolveWallCollisions(guard.x, guard.y, guard.radius);
+      player.x = safeP.x;
+      player.y = safeP.y;
+      guard.x = safeG.x;
+      guard.y = safeG.y;
+
+      if (!bumpedGuard) {
+        bumpedGuard = guard;
+        bumpContact = { x: pair.contactX, y: pair.contactY };
+      }
+    }
+  }
+
+  // Trigger guard alert reaction once per bump contact.
+  if (bumpedGuard) {
+    c.guard = bumpedGuard;
+    c.label = `Contact: ${bumpedGuard.label} (Guard)`;
+    c.lastHitTimer = 0.6;
+
+    if (c.bumpCooldown <= 0) {
+      c.bumpCooldown = 0.55;
+      spawnContactFlash(bumpContact.x, bumpContact.y, '248, 113, 113', 20);
+      bumpedGuard.investigateTarget = { x: player.x, y: player.y };
+      bumpedGuard.investigateSource = 'bump';
+      bumpedGuard.alertPulse = 1.0;
+      bumpedGuard.hearingFlash = 1.0;
+      bumpedGuard.heardFrom = { x: player.x, y: player.y };
+      bumpedGuard.heardLineTimer = 0.75;
+      bumpedGuard.mode = 'inspect';
+      bumpedGuard.investigatePath = [];
+      bumpedGuard.inspectTimer = GUARD_CONFIG.inspectDuration;
+      bumpedGuard.angle = Math.atan2(player.y - bumpedGuard.y, player.x - bumpedGuard.x);
+      updateGuardCone(bumpedGuard);
+    }
+  }
+
+  // Player-vs-active landed decoy object contact detection (soft kick ripple).
+  for (const decoy of state.decoys) {
+    if (decoy.phase !== 'active') {
+      continue;
+    }
+    const dist = Math.hypot(player.x - decoy.x, player.y - decoy.y);
+    if (dist < player.radius + DECOY_CONFIG.radius + 2) {
+      c.decoy = decoy;
+      c.label = 'Contact: Noise Decoy';
+      c.lastHitTimer = 0.45;
+      if (c.decoyBumpCooldown <= 0) {
+        c.decoyBumpCooldown = 0.6;
+        spawnContactFlash(decoy.x, decoy.y, '251, 191, 36', 14);
+        playDecoySound('bounce', 'medium');
+      }
+      break;
+    }
+  }
+}
+
 function update(dt) {
   state.elapsed += dt;
   state.frameCount += 1;
@@ -2563,6 +2928,17 @@ function update(dt) {
   updateDecoys(dt);
   for (const guard of state.guards) {
     updateGuard(guard, dt);
+  }
+  resolveSpriteCollisions(dt);
+
+  for (let i = state.contactFlashes.length - 1; i >= 0; i -= 1) {
+    const cf = state.contactFlashes[i];
+    cf.life += dt;
+    if (cf.life >= cf.duration) {
+      state.contactFlashes.splice(i, 1);
+      continue;
+    }
+    cf.radius = 3 + (cf.maxRadius - 3) * (cf.life / cf.duration);
   }
 
   for (let i = state.noiseEvents.length - 1; i >= 0; i -= 1) {
@@ -3344,8 +3720,27 @@ function renderGuards() {
   }
 }
 
+function renderContactFlashes() {
+  if (state.contactFlashes.length === 0) {
+    return;
+  }
+  ctx.save();
+  for (const cf of state.contactFlashes) {
+    const alpha = (1 - cf.life / cf.duration) * 0.85;
+    ctx.strokeStyle = `rgba(${cf.colorRgb}, ${alpha.toFixed(3)})`;
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.arc(cf.x, cf.y, cf.radius, 0, Math.PI * 2);
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
 function renderHoverInspector() {
   if (!state.input.pointer.inside) {
+    if (state.collisions.lastHitTimer > 0 && state.collisions.label) {
+      return `${state.collisions.label}  |  Click / Hold E: Throw Decoy`;
+    }
     return 'WASD: Move  |  Shift: Sneak  |  Click / Hold E: Aim & Throw';
   }
 
@@ -3361,7 +3756,9 @@ function renderHoverInspector() {
               ? 'Investigating Footstep'
               : 'Investigating Sound'
             : guard.mode === 'inspect'
-              ? 'Inspecting Sound'
+              ? guard.investigateSource === 'bump'
+                ? 'Player Bumped'
+                : 'Inspecting Sound'
               : guard.mode === 'return'
                 ? 'Returning to Patrol'
                 : guard.mode === 'pause'
@@ -3605,6 +4002,7 @@ function render() {
   renderDecoys();
   renderGuards();
   renderPlayer();
+  renderContactFlashes();
   const hoverText = renderHoverInspector();
   renderBezelHud(hoverText);
 }
