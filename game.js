@@ -1,12 +1,213 @@
 'use strict';
 
-// Logical canvas dimensions (16:9). All drawing uses these coordinates.
+// Logical canvas dimensions (16:9). Exact 32x18 grid at 40px per tile.
 const GAME_CONFIG = {
   width: 1280,
   height: 720,
+  tileSize: 40,
+  cols: 32,
+  rows: 18,
   maxDelta: 0.05,
   maxDpr: 2,
-  gridSize: 40,
+};
+
+const FLOOR_TYPES = {
+  carpet: {
+    label: 'Carpet (Quiet)',
+    base: '#20293d',
+    alt: '#242e45',
+    seam: 'rgba(148, 163, 184, 0.05)',
+    noise: 'low',
+  },
+  concrete: {
+    label: 'Concrete (Standard)',
+    base: '#1b2432',
+    alt: '#1f2938',
+    seam: 'rgba(148, 163, 184, 0.08)',
+    noise: 'medium',
+  },
+  corridor: {
+    label: 'Hallway Tile (Standard)',
+    base: '#1d2736',
+    alt: '#212c3d',
+    seam: 'rgba(148, 163, 184, 0.07)',
+    noise: 'medium',
+  },
+  slate: {
+    label: 'Atrium Slate (Standard)',
+    base: '#222d3e',
+    alt: '#1e2838',
+    seam: 'rgba(148, 163, 184, 0.08)',
+    noise: 'medium',
+  },
+  grate: {
+    label: 'Metal Grate (Loud)',
+    base: '#17202d',
+    alt: '#1a2433',
+    seam: 'rgba(245, 158, 11, 0.08)',
+    noise: 'high',
+  },
+  server: {
+    label: 'Raised Server Floor',
+    base: '#182332',
+    alt: '#1b2738',
+    seam: 'rgba(56, 189, 248, 0.08)',
+    noise: 'medium',
+  },
+  vault: {
+    label: 'Vault Floor (High Security)',
+    base: '#1a212e',
+    alt: '#1f2636',
+    seam: 'rgba(245, 158, 11, 0.09)',
+    noise: 'medium',
+  },
+  utility: {
+    label: 'Utility Concrete',
+    base: '#192230',
+    alt: '#1c2636',
+    seam: 'rgba(148, 163, 184, 0.07)',
+    noise: 'medium',
+  },
+};
+
+// Single-screen stealth layout ("Sector 01 - Vault Wing")
+// Coordinates are in grid tiles (col, row, width, height).
+const MAP = {
+  floors: [
+    // West Wing
+    { x: 1, y: 1, w: 8, h: 5, type: 'carpet', zone: 'Security Office' },
+    { x: 1, y: 6, w: 8, h: 11, type: 'concrete', zone: 'Loading & Storage' },
+
+    // Central Wing (extends through doorways at x=9 and x=23)
+    { x: 9, y: 1, w: 15, h: 4, type: 'corridor', zone: 'North Corridor' },
+    { x: 9, y: 5, w: 15, h: 8, type: 'slate', zone: 'Central Atrium' },
+    { x: 9, y: 13, w: 15, h: 4, type: 'grate', zone: 'Maintenance Grate' },
+
+    // East Wing
+    { x: 24, y: 1, w: 7, h: 5, type: 'server', zone: 'Server Room' },
+    { x: 24, y: 6, w: 7, h: 6, type: 'vault', zone: 'Vault Core' },
+    { x: 24, y: 12, w: 7, h: 5, type: 'utility', zone: 'Utility Exit' },
+  ],
+
+  walls: [
+    // Outer perimeter walls (1 tile thick)
+    { x: 0, y: 0, w: 32, h: 1 },
+    { x: 0, y: 17, w: 32, h: 1 },
+    { x: 0, y: 1, w: 1, h: 16 },
+    { x: 31, y: 1, w: 1, h: 16 },
+
+    // West / Center vertical partition (doors at y=2..3, 8..9, 14..15)
+    { x: 9, y: 1, w: 1, h: 1 },
+    { x: 9, y: 4, w: 1, h: 4 },
+    { x: 9, y: 10, w: 1, h: 4 },
+    { x: 9, y: 16, w: 1, h: 1 },
+
+    // Center / East vertical partition (doors at y=2..3, 8..9, 14..15)
+    { x: 23, y: 1, w: 1, h: 1 },
+    { x: 23, y: 4, w: 1, h: 4 },
+    { x: 23, y: 10, w: 1, h: 4 },
+    { x: 23, y: 16, w: 1, h: 1 },
+
+    // West Wing horizontal divider (door at x=5..6)
+    { x: 1, y: 6, w: 4, h: 1 },
+    { x: 7, y: 6, w: 2, h: 1 },
+
+    // West Storage interior cover stub
+    { x: 3, y: 11, w: 2, h: 1 },
+
+    // Central Atrium upper gallery wall (doors at x=11..12 and x=20..21)
+    { x: 10, y: 4, w: 1, h: 1 },
+    { x: 13, y: 4, w: 7, h: 1 },
+    { x: 22, y: 4, w: 1, h: 1 },
+
+    // Central Atrium cover pillars & central display kiosk
+    { x: 12, y: 7, w: 1, h: 3 },
+    { x: 20, y: 7, w: 1, h: 3 },
+    { x: 15, y: 8, w: 3, h: 2 },
+
+    // Central Atrium lower gallery wall (doors at x=12..13 and x=19..20)
+    { x: 10, y: 13, w: 2, h: 1 },
+    { x: 14, y: 13, w: 5, h: 1 },
+    { x: 21, y: 13, w: 2, h: 1 },
+
+    // East Server / Vault divider (door at x=28..29)
+    { x: 24, y: 6, w: 4, h: 1 },
+    { x: 30, y: 6, w: 1, h: 1 },
+
+    // East Vault / Utility divider (door at x=26..27)
+    { x: 24, y: 12, w: 2, h: 1 },
+    { x: 28, y: 12, w: 3, h: 1 },
+  ],
+
+  doors: [
+    // West / Center vertical doorways
+    { x: 9, y: 2, w: 1, h: 2, orientation: 'v' },
+    { x: 9, y: 8, w: 1, h: 2, orientation: 'v' },
+    { x: 9, y: 14, w: 1, h: 2, orientation: 'v' },
+
+    // Center / East vertical doorways
+    { x: 23, y: 2, w: 1, h: 2, orientation: 'v' },
+    { x: 23, y: 8, w: 1, h: 2, orientation: 'v' },
+    { x: 23, y: 14, w: 1, h: 2, orientation: 'v' },
+
+    // Horizontal doorways
+    { x: 5, y: 6, w: 2, h: 1, orientation: 'h' },
+    { x: 11, y: 4, w: 2, h: 1, orientation: 'h' },
+    { x: 20, y: 4, w: 2, h: 1, orientation: 'h' },
+    { x: 12, y: 13, w: 2, h: 1, orientation: 'h' },
+    { x: 19, y: 13, w: 2, h: 1, orientation: 'h' },
+    { x: 28, y: 6, w: 2, h: 1, orientation: 'h' },
+    { x: 26, y: 12, w: 2, h: 1, orientation: 'h' },
+  ],
+
+  hidingSpots: [
+    // West Wing
+    { id: 'hide-office-lockers', type: 'locker', label: 'Locker Bank', x: 1, y: 2, w: 1, h: 2 },
+    { id: 'hide-office-curtain', type: 'curtain', label: 'Privacy Alcove', x: 6, y: 1, w: 2, h: 1 },
+    { id: 'hide-storage-crates', type: 'crates', label: 'Crate Stack', x: 1, y: 7, w: 2, h: 1 },
+    { id: 'hide-storage-lockers', type: 'locker', label: 'Storage Lockers', x: 7, y: 7, w: 2, h: 1 },
+    { id: 'hide-entry-shadow', type: 'shadow', label: 'Shadow Alcove', x: 1, y: 15, w: 2, h: 2 },
+
+    // North & South Corridors
+    { id: 'hide-north-shadow', type: 'shadow', label: 'Shadow Alcove', x: 15, y: 1, w: 3, h: 1 },
+    { id: 'hide-south-crates', type: 'crates', label: 'Service Crates', x: 10, y: 16, w: 2, h: 1 },
+    { id: 'hide-south-shadow', type: 'shadow', label: 'Shadow Alcove', x: 15, y: 16, w: 3, h: 1 },
+
+    // Central Atrium corner planters
+    { id: 'hide-atrium-nw', type: 'foliage', label: 'Planter Cover', x: 10, y: 5, w: 1, h: 1 },
+    { id: 'hide-atrium-ne', type: 'foliage', label: 'Planter Cover', x: 22, y: 5, w: 1, h: 1 },
+    { id: 'hide-atrium-sw', type: 'foliage', label: 'Planter Cover', x: 10, y: 12, w: 1, h: 1 },
+    { id: 'hide-atrium-se', type: 'foliage', label: 'Planter Cover', x: 22, y: 12, w: 1, h: 1 },
+
+    // East Wing (Servers, Vault, Utility)
+    { id: 'hide-server-west', type: 'server_rack', label: 'Server Rack Bay', x: 25, y: 1, w: 2, h: 1 },
+    { id: 'hide-server-east', type: 'server_rack', label: 'Server Rack Bay', x: 28, y: 1, w: 2, h: 1 },
+    { id: 'hide-vault-nw', type: 'shadow', label: 'Shadow Alcove', x: 24, y: 7, w: 2, h: 1 },
+    { id: 'hide-vault-sw', type: 'shadow', label: 'Shadow Alcove', x: 24, y: 11, w: 2, h: 1 },
+    { id: 'hide-utility-lockers', type: 'locker', label: 'Utility Lockers', x: 30, y: 13, w: 1, h: 2 },
+  ],
+
+  stencils: [
+    { text: 'OFFICE', x: 5.0, y: 4.1 },
+    { text: 'LOADING BAY', x: 6.2, y: 14.8 },
+    { text: 'NORTH HALL', x: 16.5, y: 2.9 },
+    { text: 'ATRIUM', x: 16.5, y: 6.35 },
+    { text: 'MAINTENANCE', x: 16.5, y: 15.1 },
+    { text: 'SERVERS', x: 27.5, y: 4.6 },
+    { text: 'VAULT CORE', x: 27.5, y: 7.4 },
+    { text: 'UTILITY', x: 26.8, y: 14.0 },
+  ],
+
+  lights: [
+    { x: 200, y: 140, radius: 220, color: '148, 197, 255', alpha: 0.08 },
+    { x: 220, y: 460, radius: 260, color: '148, 163, 184', alpha: 0.06 },
+    { x: 660, y: 100, radius: 250, color: '125, 211, 252', alpha: 0.07 },
+    { x: 660, y: 360, radius: 340, color: '186, 230, 253', alpha: 0.09 },
+    { x: 660, y: 600, radius: 240, color: '251, 191, 36', alpha: 0.05 },
+    { x: 1100, y: 130, radius: 220, color: '56, 189, 248', alpha: 0.09 },
+    { x: 1110, y: 380, radius: 210, color: '245, 158, 11', alpha: 0.11 },
+    { x: 1120, y: 620, radius: 170, color: '52, 211, 153', alpha: 0.08 },
+  ],
 };
 
 const canvas = document.getElementById('gameCanvas');
@@ -15,6 +216,54 @@ const ctx = canvas ? canvas.getContext('2d') : null;
 if (!canvas || !ctx) {
   throw new Error('Could not initialize HTML5 2D Canvas context.');
 }
+
+// Offscreen canvas caches the static environment at the current backing resolution.
+const staticCanvas = document.createElement('canvas');
+const staticCtx = staticCanvas.getContext('2d');
+
+// Lookup grid for O(1) wall queries (used for rendering & future collision/LOS).
+const wallGrid = new Uint8Array(GAME_CONFIG.cols * GAME_CONFIG.rows);
+for (const wall of MAP.walls) {
+  for (let row = wall.y; row < wall.y + wall.h; row += 1) {
+    for (let col = wall.x; col < wall.x + wall.w; col += 1) {
+      if (col >= 0 && col < GAME_CONFIG.cols && row >= 0 && row < GAME_CONFIG.rows) {
+        wallGrid[row * GAME_CONFIG.cols + col] = 1;
+      }
+    }
+  }
+}
+
+function isWallTile(col, row) {
+  if (col < 0 || col >= GAME_CONFIG.cols || row < 0 || row >= GAME_CONFIG.rows) {
+    return true;
+  }
+  return wallGrid[row * GAME_CONFIG.cols + col] === 1;
+}
+
+function tileRectToPx(rect) {
+  const s = GAME_CONFIG.tileSize;
+  return {
+    x: rect.x * s,
+    y: rect.y * s,
+    w: rect.w * s,
+    h: rect.h * s,
+  };
+}
+
+// Deterministic pseudo-random helper so surface textures stay stable across resizes.
+function seededRand(seed) {
+  const x = Math.sin(seed * 127.1 + 311.7) * 43758.5453123;
+  return x - Math.floor(x);
+}
+
+const dustMotes = Array.from({ length: 22 }, (_, i) => ({
+  x: 60 + seededRand(i * 3.1) * (GAME_CONFIG.width - 120),
+  y: 60 + seededRand(i * 5.7) * (GAME_CONFIG.height - 120),
+  radius: 0.9 + seededRand(i * 7.3) * 1.4,
+  vx: (seededRand(i * 11.1) - 0.5) * 10,
+  vy: (seededRand(i * 13.3) - 0.5) * 8,
+  phase: seededRand(i * 17.9) * Math.PI * 2,
+}));
 
 const state = {
   running: false,
@@ -34,6 +283,717 @@ const state = {
     },
   },
 };
+
+function getFloorAt(col, row) {
+  for (let i = MAP.floors.length - 1; i >= 0; i -= 1) {
+    const f = MAP.floors[i];
+    if (col >= f.x && col < f.x + f.w && row >= f.y && row < f.y + f.h) {
+      return f;
+    }
+  }
+  return null;
+}
+
+function getHidingSpotAt(col, row) {
+  for (const spot of MAP.hidingSpots) {
+    if (col >= spot.x && col < spot.x + spot.w && row >= spot.y && row < spot.y + spot.h) {
+      return spot;
+    }
+  }
+  return null;
+}
+
+function drawFloors(target) {
+  const s = GAME_CONFIG.tileSize;
+
+  for (const floor of MAP.floors) {
+    const style = FLOOR_TYPES[floor.type];
+    const px = tileRectToPx(floor);
+
+    target.save();
+    target.beginPath();
+    target.rect(px.x, px.y, px.w, px.h);
+    target.clip();
+
+    // Base tiles
+    for (let row = floor.y; row < floor.y + floor.h; row += 1) {
+      for (let col = floor.x; col < floor.x + floor.w; col += 1) {
+        const tx = col * s;
+        const ty = row * s;
+        const alt = (col + row) % 2 === 1;
+        const tileSeed = col * 37 + row * 91;
+
+        target.fillStyle = alt && floor.type === 'slate' ? style.alt : style.base;
+        target.fillRect(tx, ty, s, s);
+
+        if (floor.type === 'carpet') {
+          target.fillStyle = 'rgba(255, 255, 255, 0.018)';
+          for (let ly = 4; ly < s; ly += 6) {
+            target.fillRect(tx, ty + ly, s, 1);
+          }
+        } else if (floor.type === 'grate') {
+          // Industrial slotted metal grating signals a noisy surface.
+          target.fillStyle = 'rgba(7, 11, 18, 0.55)';
+          for (let gy = 5; gy < s - 3; gy += 8) {
+            target.fillRect(tx + 5, ty + gy, s - 10, 3);
+          }
+          target.fillStyle = 'rgba(148, 163, 184, 0.09)';
+          target.fillRect(tx + 2, ty + 2, 2, 2);
+          target.fillRect(tx + s - 4, ty + 2, 2, 2);
+          target.fillRect(tx + 2, ty + s - 4, 2, 2);
+          target.fillRect(tx + s - 4, ty + s - 4, 2, 2);
+        } else if (floor.type === 'server') {
+          target.strokeStyle = 'rgba(56, 189, 248, 0.06)';
+          target.lineWidth = 1;
+          target.strokeRect(tx + 10.5, ty + 10.5, s - 21, s - 21);
+        } else if (floor.type === 'concrete' || floor.type === 'utility') {
+          // Subtle micro-speckle texture
+          for (let k = 0; k < 5; k += 1) {
+            const sx = tx + seededRand(tileSeed + k * 2.3) * s;
+            const sy = ty + seededRand(tileSeed + k * 5.1) * s;
+            const bright = seededRand(tileSeed + k * 8.7) > 0.5;
+            target.fillStyle = bright
+              ? 'rgba(148, 163, 184, 0.055)'
+              : 'rgba(2, 6, 23, 0.14)';
+            target.fillRect(sx, sy, 2, 2);
+          }
+        } else if (floor.type === 'vault') {
+          target.fillStyle = alt ? 'rgba(255, 255, 255, 0.015)' : 'rgba(0, 0, 0, 0.06)';
+          target.fillRect(tx + 2, ty + 2, s - 4, s - 4);
+        }
+
+        // Tile grout line
+        target.strokeStyle = style.seam;
+        target.lineWidth = 1;
+        target.strokeRect(tx + 0.5, ty + 0.5, s - 1, s - 1);
+      }
+    }
+
+    // Room-specific floor inlays
+    if (floor.type === 'carpet') {
+      target.strokeStyle = 'rgba(99, 132, 186, 0.18)';
+      target.lineWidth = 2;
+      target.strokeRect(px.x + 56, px.y + 52, px.w - 112, px.h - 92);
+      target.fillStyle = 'rgba(56, 82, 128, 0.18)';
+      target.fillRect(px.x + 60, px.y + 56, px.w - 120, px.h - 100);
+    } else if (floor.type === 'corridor') {
+      // Guide strips along the North Hall
+      target.fillStyle = 'rgba(56, 189, 248, 0.14)';
+      target.fillRect(px.x + 40, px.y + 56, px.w - 80, 2);
+      target.fillRect(px.x + 40, px.y + 102, px.w - 80, 2);
+    } else if (floor.type === 'slate') {
+      // Central Atrium runner & geometric medallion framing the kiosk
+      const cx = 16.5 * s;
+      const cy = 9 * s;
+      target.strokeStyle = 'rgba(56, 189, 248, 0.14)';
+      target.lineWidth = 2;
+      target.strokeRect(11.5 * s, 5.75 * s, 10 * s, 6.5 * s);
+
+      target.fillStyle = 'rgba(20, 48, 64, 0.28)';
+      target.beginPath();
+      target.moveTo(cx, cy - 116);
+      target.lineTo(cx + 152, cy);
+      target.lineTo(cx, cy + 116);
+      target.lineTo(cx - 152, cy);
+      target.closePath();
+      target.fill();
+      target.strokeStyle = 'rgba(56, 189, 248, 0.16)';
+      target.stroke();
+    } else if (floor.type === 'vault') {
+      // Security perimeter frame and recessed vault target pad
+      const padX = 27.5 * s;
+      const padY = 9.5 * s;
+      target.strokeStyle = 'rgba(245, 158, 11, 0.24)';
+      target.lineWidth = 2;
+      target.setLineDash([10, 6]);
+      target.strokeRect(24.35 * s, 7.35 * s, 6.3 * s, 4.3 * s);
+      target.setLineDash([]);
+
+      // Conduit line connecting server room doorway to vault pad
+      target.strokeStyle = 'rgba(56, 189, 248, 0.22)';
+      target.lineWidth = 3;
+      target.beginPath();
+      target.moveTo(29 * s, 6 * s);
+      target.lineTo(29 * s, 9.5 * s);
+      target.lineTo(padX + 46, padY);
+      target.stroke();
+
+      // Vault centerpiece ring
+      target.fillStyle = '#141a25';
+      target.beginPath();
+      target.arc(padX, padY, 44, 0, Math.PI * 2);
+      target.fill();
+
+      target.strokeStyle = 'rgba(245, 158, 11, 0.45)';
+      target.lineWidth = 2;
+      target.beginPath();
+      target.arc(padX, padY, 44, 0, Math.PI * 2);
+      target.stroke();
+
+      target.strokeStyle = 'rgba(245, 158, 11, 0.25)';
+      target.lineWidth = 1.5;
+      target.beginPath();
+      target.arc(padX, padY, 30, 0, Math.PI * 2);
+      target.stroke();
+    } else if (floor.type === 'utility') {
+      // Extraction threshold mat at SE corner
+      const ex = 27 * s;
+      const ey = 15 * s + 6;
+      const ew = 2 * s;
+      const eh = s - 8;
+      target.fillStyle = 'rgba(16, 185, 129, 0.14)';
+      target.fillRect(ex, ey, ew, eh);
+      target.strokeStyle = 'rgba(52, 211, 153, 0.45)';
+      target.lineWidth = 1.5;
+      target.setLineDash([6, 4]);
+      target.strokeRect(ex + 1, ey + 1, ew - 2, eh - 2);
+      target.setLineDash([]);
+
+      target.fillStyle = 'rgba(52, 211, 153, 0.72)';
+      target.font = '700 11px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+      target.textAlign = 'center';
+      target.textBaseline = 'middle';
+      target.fillText('EXIT', ex + ew / 2, ey + eh / 2);
+    }
+
+    target.restore();
+  }
+}
+
+function drawHazardStripes(target, x, y, w, h, color) {
+  target.save();
+  target.beginPath();
+  target.rect(x, y, w, h);
+  target.clip();
+
+  target.fillStyle = 'rgba(15, 23, 42, 0.7)';
+  target.fillRect(x, y, w, h);
+
+  target.strokeStyle = color;
+  target.lineWidth = 4;
+  target.beginPath();
+  for (let offset = -h; offset < w + h; offset += 10) {
+    target.moveTo(x + offset, y + h);
+    target.lineTo(x + offset + h, y);
+  }
+  target.stroke();
+  target.restore();
+}
+
+function drawDoors(target) {
+  for (const door of MAP.doors) {
+    const px = tileRectToPx(door);
+    const isGrateDoor =
+      (door.x === 9 && door.y === 14) ||
+      (door.x === 23 && door.y === 14) ||
+      door.y === 13;
+
+    target.save();
+    if (door.orientation === 'v') {
+      const stripW = 14;
+      const stripX = px.x + (px.w - stripW) / 2;
+      target.fillStyle = '#253143';
+      target.fillRect(stripX, px.y, stripW, px.h);
+      target.strokeStyle = isGrateDoor
+        ? 'rgba(245, 158, 11, 0.35)'
+        : 'rgba(148, 163, 184, 0.25)';
+      target.lineWidth = 1;
+      target.strokeRect(stripX + 0.5, px.y + 0.5, stripW - 1, px.h - 1);
+
+      if (isGrateDoor) {
+        drawHazardStripes(target, stripX + 1, px.y + 2, 4, px.h - 4, 'rgba(245, 158, 11, 0.42)');
+      }
+
+      // Faint jamb notches
+      target.fillStyle = 'rgba(56, 189, 248, 0.45)';
+      target.fillRect(stripX + 5, px.y + 2, 4, 3);
+      target.fillRect(stripX + 5, px.y + px.h - 5, 4, 3);
+    } else {
+      const stripH = 14;
+      const stripY = px.y + (px.h - stripH) / 2;
+      target.fillStyle = '#253143';
+      target.fillRect(px.x, stripY, px.w, stripH);
+      target.strokeStyle = isGrateDoor
+        ? 'rgba(245, 158, 11, 0.35)'
+        : 'rgba(148, 163, 184, 0.25)';
+      target.lineWidth = 1;
+      target.strokeRect(px.x + 0.5, stripY + 0.5, px.w - 1, stripH - 1);
+
+      if (isGrateDoor) {
+        drawHazardStripes(target, px.x + 2, stripY + 1, px.w - 4, 4, 'rgba(245, 158, 11, 0.42)');
+      }
+
+      target.fillStyle = 'rgba(56, 189, 248, 0.45)';
+      target.fillRect(px.x + 2, stripY + 5, 3, 4);
+      target.fillRect(px.x + px.w - 5, stripY + 5, 3, 4);
+    }
+    target.restore();
+  }
+}
+
+function drawStencils(target) {
+  const s = GAME_CONFIG.tileSize;
+  target.save();
+  target.font = '700 11px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+  target.textAlign = 'center';
+  target.textBaseline = 'middle';
+  target.fillStyle = 'rgba(203, 213, 225, 0.22)';
+
+  for (const label of MAP.stencils) {
+    target.fillText(label.text, label.x * s, label.y * s);
+  }
+  target.restore();
+}
+
+function drawWallShadows(target) {
+  const s = GAME_CONFIG.tileSize;
+
+  // Directional soft shadow cast from walls onto floor tiles below/right
+  target.save();
+  target.fillStyle = 'rgba(2, 6, 23, 0.42)';
+  for (let row = 0; row < GAME_CONFIG.rows; row += 1) {
+    for (let col = 0; col < GAME_CONFIG.cols; col += 1) {
+      if (!isWallTile(col, row)) {
+        continue;
+      }
+      const x = col * s;
+      const y = row * s;
+
+      if (!isWallTile(col, row + 1)) {
+        const grad = target.createLinearGradient(0, y + s, 0, y + s + 16);
+        grad.addColorStop(0, 'rgba(2, 6, 23, 0.48)');
+        grad.addColorStop(1, 'rgba(2, 6, 23, 0)');
+        target.fillStyle = grad;
+        target.fillRect(x, y + s, s + (isWallTile(col + 1, row + 1) ? 0 : 6), 16);
+      }
+
+      if (!isWallTile(col + 1, row)) {
+        const grad = target.createLinearGradient(x + s, 0, x + s + 12, 0);
+        grad.addColorStop(0, 'rgba(2, 6, 23, 0.36)');
+        grad.addColorStop(1, 'rgba(2, 6, 23, 0)');
+        target.fillStyle = grad;
+        target.fillRect(x + s, y, 12, s);
+      }
+    }
+  }
+  target.restore();
+}
+
+function drawWalls(target) {
+  const s = GAME_CONFIG.tileSize;
+  const bevelH = 11;
+
+  for (let row = 0; row < GAME_CONFIG.rows; row += 1) {
+    for (let col = 0; col < GAME_CONFIG.cols; col += 1) {
+      if (!isWallTile(col, row)) {
+        continue;
+      }
+
+      const x = col * s;
+      const y = row * s;
+      const openN = !isWallTile(col, row - 1);
+      const openS = !isWallTile(col, row + 1);
+      const openW = !isWallTile(col - 1, row);
+      const openE = !isWallTile(col + 1, row);
+
+      // Wall top cap
+      target.fillStyle = '#0e1522';
+      target.fillRect(x, y, s, s);
+
+      // Subtle top panel inset for architectural texture
+      target.fillStyle = '#131d2e';
+      target.fillRect(
+        x + (openW ? 4 : 0),
+        y + (openN ? 4 : 0),
+        s - (openW ? 4 : 0) - (openE ? 4 : 0),
+        s - (openN ? 4 : 0) - (openS ? bevelH + 2 : 0)
+      );
+
+      // Diagonal hatching faintly on interior cover blocks
+      if (row > 0 && row < GAME_CONFIG.rows - 1 && col > 0 && col < GAME_CONFIG.cols - 1) {
+        target.save();
+        target.beginPath();
+        target.rect(x + 2, y + 2, s - 4, s - (openS ? bevelH + 2 : 4));
+        target.clip();
+        target.strokeStyle = 'rgba(148, 163, 184, 0.04)';
+        target.lineWidth = 1;
+        target.beginPath();
+        for (let k = -s; k < s * 2; k += 10) {
+          target.moveTo(x + k, y + s);
+          target.lineTo(x + k + s, y);
+        }
+        target.stroke();
+        target.restore();
+      }
+
+      // 2.5D south-facing front wall facade when floor lies directly below
+      if (openS) {
+        target.fillStyle = '#253247';
+        target.fillRect(x, y + s - bevelH, s, bevelH);
+        target.fillStyle = '#1b2638';
+        target.fillRect(x, y + s - 3, s, 3);
+        target.fillStyle = 'rgba(148, 163, 184, 0.16)';
+        target.fillRect(x, y + s - bevelH, s, 1);
+
+        // Vertical panel rib lines
+        target.fillStyle = 'rgba(15, 23, 42, 0.45)';
+        target.fillRect(x + 1, y + s - bevelH + 2, 1, bevelH - 4);
+        target.fillRect(x + s - 2, y + s - bevelH + 2, 1, bevelH - 4);
+      }
+
+      // Crisp exposed rim highlights on floor-facing cap edges
+      target.fillStyle = 'rgba(148, 163, 184, 0.28)';
+      if (openN) {
+        target.fillRect(x, y, s, 1.5);
+      }
+      if (openW) {
+        target.fillRect(x, y, 1.5, openS ? s - bevelH : s);
+      }
+      if (openE) {
+        target.fillRect(x + s - 1.5, y, 1.5, openS ? s - bevelH : s);
+      }
+    }
+  }
+}
+
+function drawShadowAlcove(target, px) {
+  target.save();
+  target.beginPath();
+  target.rect(px.x + 2, px.y + 2, px.w - 4, px.h - 4);
+  target.clip();
+
+  target.fillStyle = 'rgba(3, 8, 18, 0.72)';
+  target.fillRect(px.x + 2, px.y + 2, px.w - 4, px.h - 4);
+
+  // Diagonal stealth hatching
+  target.strokeStyle = 'rgba(45, 212, 191, 0.16)';
+  target.lineWidth = 2;
+  target.beginPath();
+  for (let offset = -px.h; offset < px.w + px.h; offset += 12) {
+    target.moveTo(px.x + offset, px.y + px.h);
+    target.lineTo(px.x + offset + px.h, px.y);
+  }
+  target.stroke();
+  target.restore();
+
+  // Subtle corner bracket framing
+  const len = 10;
+  target.save();
+  target.strokeStyle = 'rgba(45, 212, 191, 0.48)';
+  target.lineWidth = 1.5;
+  target.beginPath();
+  // TL
+  target.moveTo(px.x + 3, px.y + 3 + len);
+  target.lineTo(px.x + 3, px.y + 3);
+  target.lineTo(px.x + 3 + len, px.y + 3);
+  // TR
+  target.moveTo(px.x + px.w - 3 - len, px.y + 3);
+  target.lineTo(px.x + px.w - 3, px.y + 3);
+  target.lineTo(px.x + px.w - 3, px.y + 3 + len);
+  // BL
+  target.moveTo(px.x + 3, px.y + px.h - 3 - len);
+  target.lineTo(px.x + 3, px.y + px.h - 3);
+  target.lineTo(px.x + 3 + len, px.y + px.h - 3);
+  // BR
+  target.moveTo(px.x + px.w - 3 - len, px.y + px.h - 3);
+  target.lineTo(px.x + px.w - 3, px.y + px.h - 3);
+  target.lineTo(px.x + px.w - 3, px.y + px.h - 3 - len);
+  target.stroke();
+  target.restore();
+}
+
+function drawLockerBank(target, px) {
+  const vertical = px.h > px.w;
+  const count = vertical ? Math.round(px.h / 20) : Math.round(px.w / 20);
+  const pad = 5;
+  const bx = px.x + pad;
+  const by = px.y + pad;
+  const bw = px.w - pad * 2;
+  const bh = px.h - pad * 2;
+
+  // Soft hiding-zone footprint ring
+  target.save();
+  target.fillStyle = 'rgba(45, 212, 191, 0.08)';
+  target.fillRect(px.x + 1, px.y + 1, px.w - 2, px.h - 2);
+  target.strokeStyle = 'rgba(45, 212, 191, 0.35)';
+  target.setLineDash([4, 4]);
+  target.lineWidth = 1;
+  target.strokeRect(px.x + 1.5, px.y + 1.5, px.w - 3, px.h - 3);
+  target.setLineDash([]);
+
+  // Contact shadow
+  target.fillStyle = 'rgba(2, 6, 23, 0.5)';
+  target.fillRect(bx + 3, by + 4, bw, bh);
+
+  // Cabinet body
+  target.fillStyle = '#33465e';
+  target.fillRect(bx, by, bw, bh);
+  target.strokeStyle = '#64748b';
+  target.lineWidth = 1.2;
+  target.strokeRect(bx + 0.5, by + 0.5, bw - 1, bh - 1);
+
+  // Individual locker doors + louver vents
+  for (let i = 0; i < count; i += 1) {
+    if (vertical) {
+      const segH = bh / count;
+      const ly = by + i * segH;
+      target.strokeStyle = 'rgba(15, 23, 42, 0.65)';
+      target.beginPath();
+      target.moveTo(bx, ly);
+      target.lineTo(bx + bw, ly);
+      target.stroke();
+      // Vents
+      target.fillStyle = 'rgba(15, 23, 42, 0.55)';
+      target.fillRect(bx + 5, ly + 4, bw - 12, 2);
+      target.fillRect(bx + 5, ly + 8, bw - 12, 2);
+      // Handle dot
+      target.fillStyle = '#5eead4';
+      target.fillRect(bx + bw - 6, ly + segH / 2 - 1, 2.5, 4);
+    } else {
+      const segW = bw / count;
+      const lx = bx + i * segW;
+      target.strokeStyle = 'rgba(15, 23, 42, 0.65)';
+      target.beginPath();
+      target.moveTo(lx, by);
+      target.lineTo(lx, by + bh);
+      target.stroke();
+      // Vents
+      target.fillStyle = 'rgba(15, 23, 42, 0.55)';
+      target.fillRect(lx + 4, by + 5, segW - 8, 2);
+      target.fillRect(lx + 4, by + 9, segW - 8, 2);
+      // Handle dot
+      target.fillStyle = '#5eead4';
+      target.fillRect(lx + segW / 2 - 2, by + bh - 6, 4, 2.5);
+    }
+  }
+  target.restore();
+}
+
+function drawCrateStack(target, px) {
+  const count = Math.max(1, Math.round(px.w / 40));
+  target.save();
+
+  target.fillStyle = 'rgba(45, 212, 191, 0.08)';
+  target.fillRect(px.x + 1, px.y + 1, px.w - 2, px.h - 2);
+  target.strokeStyle = 'rgba(45, 212, 191, 0.35)';
+  target.setLineDash([4, 4]);
+  target.lineWidth = 1;
+  target.strokeRect(px.x + 1.5, px.y + 1.5, px.w - 3, px.h - 3);
+  target.setLineDash([]);
+
+  for (let i = 0; i < count; i += 1) {
+    const cx = px.x + i * 40 + 5;
+    const cy = px.y + 5;
+    const size = 30;
+
+    target.fillStyle = 'rgba(2, 6, 23, 0.5)';
+    target.fillRect(cx + 3, cy + 4, size, size);
+
+    target.fillStyle = i % 2 === 0 ? '#6b4e31' : '#5d4329';
+    target.fillRect(cx, cy, size, size);
+    target.strokeStyle = '#926d47';
+    target.lineWidth = 1.5;
+    target.strokeRect(cx + 0.5, cy + 0.5, size - 1, size - 1);
+
+    // Cross-brace planks
+    target.strokeStyle = 'rgba(41, 27, 14, 0.65)';
+    target.lineWidth = 2;
+    target.beginPath();
+    target.moveTo(cx + 4, cy + 4);
+    target.lineTo(cx + size - 4, cy + size - 4);
+    target.moveTo(cx + size - 4, cy + 4);
+    target.lineTo(cx + 4, cy + size - 4);
+    target.stroke();
+  }
+  target.restore();
+}
+
+function drawPlanterCover(target, px) {
+  const cx = px.x + px.w / 2;
+  const cy = px.y + px.h / 2;
+
+  target.save();
+  target.fillStyle = 'rgba(45, 212, 191, 0.08)';
+  target.fillRect(px.x + 1, px.y + 1, px.w - 2, px.h - 2);
+  target.strokeStyle = 'rgba(45, 212, 191, 0.32)';
+  target.setLineDash([4, 4]);
+  target.lineWidth = 1;
+  target.strokeRect(px.x + 1.5, px.y + 1.5, px.w - 3, px.h - 3);
+  target.setLineDash([]);
+
+  // Stone planter box
+  target.fillStyle = 'rgba(2, 6, 23, 0.45)';
+  target.fillRect(px.x + 7, px.y + 8, px.w - 10, px.h - 10);
+  target.fillStyle = '#2d3748';
+  target.fillRect(px.x + 5, px.y + 5, px.w - 10, px.h - 10);
+  target.strokeStyle = '#64748b';
+  target.lineWidth = 1;
+  target.strokeRect(px.x + 5.5, px.y + 5.5, px.w - 11, px.h - 11);
+
+  // Layered foliage canopy
+  const leaves = [
+    { dx: -6, dy: -5, r: 9, c: '#115e59' },
+    { dx: 6, dy: -4, r: 8, c: '#0f766e' },
+    { dx: -5, dy: 5, r: 8, c: '#134e4a' },
+    { dx: 5, dy: 6, r: 9, c: '#115e59' },
+    { dx: 0, dy: 0, r: 9.5, c: '#14b8a6' },
+  ];
+  for (const leaf of leaves) {
+    target.fillStyle = leaf.c;
+    target.beginPath();
+    target.arc(cx + leaf.dx, cy + leaf.dy, leaf.r, 0, Math.PI * 2);
+    target.fill();
+  }
+  target.fillStyle = 'rgba(153, 246, 228, 0.25)';
+  target.beginPath();
+  target.arc(cx - 2, cy - 2, 4, 0, Math.PI * 2);
+  target.fill();
+  target.restore();
+}
+
+function drawServerRack(target, px) {
+  const rx = px.x + 4;
+  const ry = px.y + 4;
+  const rw = px.w - 8;
+  const rh = px.h - 8;
+
+  target.save();
+  target.fillStyle = 'rgba(45, 212, 191, 0.08)';
+  target.fillRect(px.x + 1, px.y + 1, px.w - 2, px.h - 2);
+  target.strokeStyle = 'rgba(45, 212, 191, 0.32)';
+  target.setLineDash([4, 4]);
+  target.lineWidth = 1;
+  target.strokeRect(px.x + 1.5, px.y + 1.5, px.w - 3, px.h - 3);
+  target.setLineDash([]);
+
+  target.fillStyle = 'rgba(2, 6, 23, 0.55)';
+  target.fillRect(rx + 2, ry + 4, rw, rh);
+
+  target.fillStyle = '#0f172a';
+  target.fillRect(rx, ry, rw, rh);
+  target.strokeStyle = '#38bdf8';
+  target.globalAlpha = 0.45;
+  target.lineWidth = 1;
+  target.strokeRect(rx + 0.5, ry + 0.5, rw - 1, rh - 1);
+  target.globalAlpha = 1;
+
+  // Rack bays / cooling slots
+  for (let bx = rx + 6; bx < rx + rw - 8; bx += 14) {
+    target.fillStyle = '#1e293b';
+    target.fillRect(bx, ry + 5, 10, rh - 10);
+    target.fillStyle = '#0b1120';
+    target.fillRect(bx + 2, ry + 9, 6, 3);
+    target.fillRect(bx + 2, ry + 15, 6, 3);
+    target.fillRect(bx + 2, ry + 21, 6, 3);
+  }
+  target.restore();
+}
+
+function drawCurtainAlcove(target, px) {
+  target.save();
+  // Dark interior pocket behind the privacy drape
+  target.fillStyle = 'rgba(3, 8, 18, 0.78)';
+  target.fillRect(px.x + 2, px.y + 2, px.w - 4, px.h - 4);
+
+  // Subtle stealth frame
+  target.strokeStyle = 'rgba(45, 212, 191, 0.42)';
+  target.lineWidth = 1;
+  target.setLineDash([4, 4]);
+  target.strokeRect(px.x + 2.5, px.y + 2.5, px.w - 5, px.h - 5);
+  target.setLineDash([]);
+
+  // Heavy pleated fabric curtain along the front edge
+  const drapeY = px.y + px.h - 11;
+  target.fillStyle = '#2d4a5e';
+  target.fillRect(px.x + 3, drapeY, px.w - 6, 8);
+  target.fillStyle = '#477694';
+  for (let fx = px.x + 6; fx < px.x + px.w - 8; fx += 10) {
+    target.fillRect(fx, drapeY + 1, 4, 6);
+  }
+  target.strokeStyle = 'rgba(94, 234, 212, 0.5)';
+  target.lineWidth = 1;
+  target.beginPath();
+  target.moveTo(px.x + 3, drapeY);
+  target.lineTo(px.x + px.w - 3, drapeY);
+  target.stroke();
+  target.restore();
+}
+
+function drawHidingSpots(target) {
+  for (const spot of MAP.hidingSpots) {
+    const px = tileRectToPx(spot);
+    switch (spot.type) {
+      case 'shadow':
+        drawShadowAlcove(target, px);
+        break;
+      case 'locker':
+        drawLockerBank(target, px);
+        break;
+      case 'crates':
+        drawCrateStack(target, px);
+        break;
+      case 'foliage':
+        drawPlanterCover(target, px);
+        break;
+      case 'server_rack':
+        drawServerRack(target, px);
+        break;
+      case 'curtain':
+        drawCurtainAlcove(target, px);
+        break;
+      default:
+        drawShadowAlcove(target, px);
+    }
+  }
+}
+
+function drawAmbientLights(target) {
+  target.save();
+  for (const light of MAP.lights) {
+    const grad = target.createRadialGradient(
+      light.x,
+      light.y,
+      10,
+      light.x,
+      light.y,
+      light.radius
+    );
+    grad.addColorStop(0, `rgba(${light.color}, ${light.alpha})`);
+    grad.addColorStop(1, `rgba(${light.color}, 0)`);
+    target.fillStyle = grad;
+    target.fillRect(
+      light.x - light.radius,
+      light.y - light.radius,
+      light.radius * 2,
+      light.radius * 2
+    );
+  }
+  target.restore();
+}
+
+function buildStaticLayer() {
+  if (!staticCtx) {
+    return;
+  }
+
+  staticCanvas.width = canvas.width;
+  staticCanvas.height = canvas.height;
+
+  const scaleX = staticCanvas.width / GAME_CONFIG.width;
+  const scaleY = staticCanvas.height / GAME_CONFIG.height;
+  staticCtx.setTransform(scaleX, 0, 0, scaleY, 0, 0);
+
+  staticCtx.fillStyle = '#0c121e';
+  staticCtx.fillRect(0, 0, GAME_CONFIG.width, GAME_CONFIG.height);
+
+  drawFloors(staticCtx);
+  drawDoors(staticCtx);
+  drawStencils(staticCtx);
+  drawWallShadows(staticCtx);
+  drawHidingSpots(staticCtx);
+  drawWalls(staticCtx);
+  drawAmbientLights(staticCtx);
+}
 
 /**
  * Resizes the canvas backing store to match its displayed CSS size
@@ -60,6 +1020,8 @@ function resizeCanvas() {
   const scaleX = canvas.width / GAME_CONFIG.width;
   const scaleY = canvas.height / GAME_CONFIG.height;
   ctx.setTransform(scaleX, 0, 0, scaleY, 0, 0);
+
+  buildStaticLayer();
 }
 
 function updatePointerPosition(event) {
@@ -125,138 +1087,180 @@ function update(dt) {
     state.frameCount = 0;
     state.fpsTimer = 0;
   }
+
+  for (const mote of dustMotes) {
+    mote.x += mote.vx * dt;
+    mote.y += mote.vy * dt;
+
+    if (mote.x < 44) mote.x = GAME_CONFIG.width - 44;
+    if (mote.x > GAME_CONFIG.width - 44) mote.x = 44;
+    if (mote.y < 44) mote.y = GAME_CONFIG.height - 44;
+    if (mote.y > GAME_CONFIG.height - 44) mote.y = 44;
+  }
 }
 
-function drawGrid() {
-  const { width, height, gridSize } = GAME_CONFIG;
+function renderDynamicDetails() {
+  const s = GAME_CONFIG.tileSize;
+  const pulse = (Math.sin(state.elapsed * 2.1) + 1) / 2;
 
+  // Vault Core gentle pulse ring
+  const vaultX = 27.5 * s;
+  const vaultY = 9.5 * s;
   ctx.save();
-  ctx.strokeStyle = 'rgba(148, 163, 184, 0.08)';
-  ctx.lineWidth = 1;
+  ctx.strokeStyle = `rgba(245, 158, 11, ${0.14 + pulse * 0.24})`;
+  ctx.lineWidth = 2;
   ctx.beginPath();
-
-  for (let x = gridSize; x < width; x += gridSize) {
-    ctx.moveTo(x, 0);
-    ctx.lineTo(x, height);
-  }
-
-  for (let y = gridSize; y < height; y += gridSize) {
-    ctx.moveTo(0, y);
-    ctx.lineTo(width, y);
-  }
-
+  ctx.arc(vaultX, vaultY, 16 + pulse * 10, 0, Math.PI * 2);
   ctx.stroke();
+
+  ctx.fillStyle = `rgba(245, 158, 11, ${0.4 + pulse * 0.35})`;
+  ctx.beginPath();
+  ctx.arc(vaultX, vaultY, 4.5, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
+
+  // Subtle server rack blinking LEDs + shadow alcove breathing highlight
+  ctx.save();
+  for (let i = 0; i < MAP.hidingSpots.length; i += 1) {
+    const spot = MAP.hidingSpots[i];
+    const px = tileRectToPx(spot);
+
+    if (spot.type === 'shadow') {
+      const alpha = 0.08 + ((Math.sin(state.elapsed * 1.6 + i) + 1) / 2) * 0.14;
+      ctx.strokeStyle = `rgba(45, 212, 191, ${alpha})`;
+      ctx.lineWidth = 1.5;
+      ctx.strokeRect(px.x + 2, px.y + 2, px.w - 4, px.h - 4);
+    } else if (spot.type === 'server_rack') {
+      for (let b = 0; b < 4; b += 1) {
+        const blink = Math.sin(state.elapsed * 4.2 + i * 2.1 + b * 1.7) > 0.15;
+        ctx.fillStyle = blink
+          ? b % 2 === 0
+            ? 'rgba(56, 189, 248, 0.95)'
+            : 'rgba(52, 211, 153, 0.95)'
+          : 'rgba(15, 23, 42, 0.8)';
+        ctx.fillRect(px.x + 12 + b * 14, px.y + px.h - 9, 4, 3);
+      }
+    }
+  }
+  ctx.restore();
+
+  // Atmospheric dust motes
+  ctx.save();
+  for (const mote of dustMotes) {
+    const alpha = 0.08 + ((Math.sin(state.elapsed * 1.2 + mote.phase) + 1) / 2) * 0.14;
+    ctx.fillStyle = `rgba(226, 232, 240, ${alpha})`;
+    ctx.beginPath();
+    ctx.arc(mote.x, mote.y, mote.radius, 0, Math.PI * 2);
+    ctx.fill();
+  }
   ctx.restore();
 }
 
-function drawCornerBrackets() {
+function renderHoverInspector() {
+  if (!state.input.pointer.inside) {
+    return 'Hover map to inspect walls, floors & cover';
+  }
+
+  const s = GAME_CONFIG.tileSize;
+  const col = Math.floor(state.input.pointer.x / s);
+  const row = Math.floor(state.input.pointer.y / s);
+
+  if (col < 0 || col >= GAME_CONFIG.cols || row < 0 || row >= GAME_CONFIG.rows) {
+    return '';
+  }
+
+  const spot = getHidingSpotAt(col, row);
+  if (spot) {
+    const px = tileRectToPx(spot);
+    ctx.save();
+    ctx.strokeStyle = '#5eead4';
+    ctx.lineWidth = 2;
+    ctx.fillStyle = 'rgba(45, 212, 191, 0.12)';
+    ctx.fillRect(px.x, px.y, px.w, px.h);
+    ctx.strokeRect(px.x + 1, px.y + 1, px.w - 2, px.h - 2);
+    ctx.restore();
+    return `Hide: ${spot.label}  [${col},${row}]`;
+  }
+
+  if (isWallTile(col, row)) {
+    ctx.save();
+    ctx.strokeStyle = 'rgba(248, 113, 113, 0.55)';
+    ctx.lineWidth = 1.5;
+    ctx.strokeRect(col * s + 1, row * s + 1, s - 2, s - 2);
+    ctx.restore();
+    return `Wall (Solid Cover)  [${col},${row}]`;
+  }
+
+  const floor = getFloorAt(col, row);
+  ctx.save();
+  ctx.strokeStyle = 'rgba(148, 163, 184, 0.35)';
+  ctx.lineWidth = 1;
+  ctx.strokeRect(col * s + 0.5, row * s + 0.5, s - 1, s - 1);
+  ctx.restore();
+
+  if (floor) {
+    const floorMeta = FLOOR_TYPES[floor.type];
+    return `${floor.zone} — ${floorMeta.label}  [${col},${row}]`;
+  }
+  return `Tile [${col},${row}]`;
+}
+
+function renderBezelHud(hoverText) {
   const { width, height } = GAME_CONFIG;
-  const pad = 28;
-  const len = 24;
 
   ctx.save();
-  ctx.strokeStyle = 'rgba(56, 189, 248, 0.45)';
-  ctx.lineWidth = 2;
-  ctx.beginPath();
+  ctx.font = '600 12px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+  ctx.textBaseline = 'middle';
 
-  // Top-left
-  ctx.moveTo(pad, pad + len);
-  ctx.lineTo(pad, pad);
-  ctx.lineTo(pad + len, pad);
+  // Top outer wall bezel: title & compact environment legend
+  ctx.textAlign = 'left';
+  ctx.fillStyle = '#e2e8f0';
+  ctx.fillText('SECTOR 01  //  VAULT WING', 20, 15);
 
-  // Top-right
-  ctx.moveTo(width - pad - len, pad);
-  ctx.lineTo(width - pad, pad);
-  ctx.lineTo(width - pad, pad + len);
+  const legend = [
+    { label: 'WALL', color: '#253247' },
+    { label: 'QUIET', color: '#2b3b5c' },
+    { label: 'GRATE', color: '#92600e' },
+    { label: 'HIDE', color: '#2dd4bf' },
+  ];
 
-  // Bottom-left
-  ctx.moveTo(pad, height - pad - len);
-  ctx.lineTo(pad, height - pad);
-  ctx.lineTo(pad + len, height - pad);
+  let lx = width - 20;
+  ctx.textAlign = 'right';
+  for (let i = legend.length - 1; i >= 0; i -= 1) {
+    const item = legend[i];
+    ctx.fillStyle = '#94a3b8';
+    ctx.fillText(item.label, lx, 15);
+    const labelW = ctx.measureText(item.label).width;
+    ctx.fillStyle = item.color;
+    ctx.fillRect(lx - labelW - 14, 10, 10, 10);
+    lx -= labelW + 30;
+  }
 
-  // Bottom-right
-  ctx.moveTo(width - pad - len, height - pad);
-  ctx.lineTo(width - pad, height - pad);
-  ctx.lineTo(width - pad, height - pad - len);
+  // Bottom outer wall bezel: live inspection + map stats
+  ctx.textAlign = 'left';
+  ctx.fillStyle = '#cbd5e1';
+  ctx.fillText(hoverText, 20, height - 20);
 
-  ctx.stroke();
+  ctx.textAlign = 'right';
+  ctx.fillStyle = '#94a3b8';
+  ctx.fillText(
+    `${MAP.floors.length} Zones  |  ${MAP.hidingSpots.length} Hiding Spots  |  ${state.fps} FPS`,
+    width - 20,
+    height - 20
+  );
   ctx.restore();
 }
 
 function render() {
-  const { width, height } = GAME_CONFIG;
-  const centerX = width / 2;
-  const centerY = height / 2;
-
-  ctx.clearRect(0, 0, width, height);
-
-  // Background fill
-  ctx.fillStyle = '#0f172a';
-  ctx.fillRect(0, 0, width, height);
-
-  drawGrid();
-  drawCornerBrackets();
-
-  // Subtle pulsing ring to confirm the animation loop is running.
-  const pulse = (Math.sin(state.elapsed * 2.2) + 1) / 2;
+  // Blit cached static environment 1:1 in backing pixels for crispness and speed.
   ctx.save();
-  ctx.strokeStyle = `rgba(56, 189, 248, ${0.18 + pulse * 0.25})`;
-  ctx.lineWidth = 2;
-  ctx.beginPath();
-  ctx.arc(centerX, centerY, 130 + pulse * 14, 0, Math.PI * 2);
-  ctx.stroke();
-
-  ctx.strokeStyle = 'rgba(148, 163, 184, 0.25)';
-  ctx.lineWidth = 1.5;
-  ctx.beginPath();
-  ctx.arc(
-    centerX,
-    centerY,
-    112,
-    state.elapsed * 0.6,
-    state.elapsed * 0.6 + Math.PI * 0.75
-  );
-  ctx.stroke();
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.drawImage(staticCanvas, 0, 0);
   ctx.restore();
 
-  // Pointer indicator inside logical coordinate space
-  if (state.input.pointer.inside) {
-    const { x, y, down } = state.input.pointer;
-    ctx.save();
-    ctx.strokeStyle = down ? '#38bdf8' : 'rgba(56, 189, 248, 0.65)';
-    ctx.lineWidth = 1.5;
-    ctx.beginPath();
-    ctx.arc(x, y, down ? 10 : 7, 0, Math.PI * 2);
-    ctx.stroke();
-    ctx.restore();
-  }
-
-  // Title text
-  ctx.save();
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-
-  ctx.fillStyle = '#f8fafc';
-  ctx.font = '700 42px system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
-  ctx.fillText('Mock Noisy Decoy', centerX, centerY - 12);
-
-  ctx.fillStyle = '#94a3b8';
-  ctx.font = '400 18px system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
-  ctx.fillText('HTML5 Canvas configured and ready', centerX, centerY + 28);
-  ctx.restore();
-
-  // Compact status readout
-  ctx.save();
-  ctx.fillStyle = 'rgba(148, 163, 184, 0.78)';
-  ctx.font = '500 13px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
-  ctx.textAlign = 'left';
-  ctx.textBaseline = 'bottom';
-  ctx.fillText(
-    `Logical: ${width}x${height}  |  Buffer: ${canvas.width}x${canvas.height}  |  DPR: ${state.dpr.toFixed(2)}  |  FPS: ${state.fps}`,
-    40,
-    height - 34
-  );
-  ctx.restore();
+  renderDynamicDetails();
+  const hoverText = renderHoverInspector();
+  renderBezelHud(hoverText);
 }
 
 function gameLoop(timestamp) {
